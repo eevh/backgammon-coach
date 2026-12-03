@@ -1,0 +1,138 @@
+"""Plays real games in a headless browser and fails on any page error.
+
+It clicks through everything a player can reach: rolling, moving checkers by click and drag, undo, doubling,
+taking and passing, blunder panels (including "Show stronger play" and "Take back"), game and match ends.
+It also checks that the board, score and main buttons stay on screen without scrolling at each viewport.
+
+Setup once:  pip install playwright && python -m playwright install chromium
+Run:         python tests/browser/playthrough.py                 (desktop, phone portrait, phone landscape)
+             python tests/browser/playthrough.py --steps 1500 --level perfect --only desktop
+"""
+import argparse, pathlib, random, sys
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PAGE = (ROOT / 'src' / 'backgammon.html').as_uri()
+
+VIEWPORTS = {
+    'desktop': dict(viewport={'width': 1320, 'height': 900}),
+    'phone-portrait': dict(viewport={'width': 390, 'height': 844}, device_scale_factor=2, has_touch=True),
+    'phone-landscape': dict(viewport={'width': 844, 'height': 390}, device_scale_factor=2, has_touch=True),
+}
+
+STATE = """(() => { const S = window.__bg.S, d = document.getElementById('dialog'), open = d.offsetParent !== null;
+  return { ph: S.g.phase, busy: S.busy, open, title: open ? document.getElementById('dlgTitle').textContent : '',
+           btns: open ? [...d.querySelectorAll('.acts button')].map(b => b.textContent) : [],
+           banner: !document.getElementById('banner').hidden, game: S.match.game, score: S.match.score.slice(),
+           dec: S.stats.dec }; })()"""
+
+# Elements that must be fully visible (when shown) without scrolling the page.
+MAIN = {'board': '#board', 'status': '#status', 'roll': '#btnRoll', 'done': '#btnDone'}
+VISIBLE = """(sels) => { const out = {}; for (const [k, sel] of Object.entries(sels)) {
+    const el = document.querySelector(sel); if (!el || el.offsetParent === null) continue;
+    const r = el.getBoundingClientRect();
+    if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out[k] = 'off screen'; }
+  if (document.documentElement.scrollWidth > innerWidth + 1) out.page = 'scrolls sideways';
+  return out; }"""
+
+
+def run(name, opts, steps, level, seed):
+    rng = random.Random(seed)
+    stats = {'moves': 0, 'panels': {}, 'games_started': 0, 'layout_problems': set()}
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('console', lambda m: errors.append('console: ' + m.text)
+                if m.type == 'error' and 'Failed to load resource' not in m.text else None)  # web fonts may be offline
+        page.goto(PAGE)
+        page.evaluate("s => { localStorage.clear(); localStorage.setItem('bgcoach.settings', s); }",
+                      f'{{"speed":"off","level":"{level}","matchLength":3}}')
+        page.reload()
+        page.wait_for_timeout(500)
+        st = lambda: page.evaluate(STATE)
+
+        def pt(x, y):
+            b = page.locator('#board').bounding_box()
+            return b['x'] + x / 1000 * b['width'], b['y'] + y / 690 * b['height']
+
+        for _ in range(steps):
+            s = st()
+            for k, v in page.evaluate(VISIBLE, MAIN).items():
+                stats['layout_problems'].add(f'{k}: {v}')
+            if s['open']:
+                t = s['title']; stats['panels'][t] = stats['panels'].get(t, 0) + 1
+                bt = s['btns']
+                if 'Show stronger play' in bt and rng.random() < 0.3:
+                    page.locator('#dialog .acts button', has_text='Show stronger play').click()
+                    page.wait_for_timeout(60)
+                    page.locator('#dialog .acts button.primary').click()
+                elif 'Take back' in bt and rng.random() < 0.15:
+                    page.locator('#dialog .acts button', has_text='Take back').click()
+                elif 'Take' in bt and 'Pass' in bt:
+                    page.get_by_role('button', name=rng.choice(['Take', 'Pass']), exact=True).click()
+                elif 'Roll anyway' in bt:
+                    page.get_by_role('button', name='Roll anyway').click()
+                else:
+                    page.locator('#dialog .acts button.primary').first.click()
+                page.wait_for_timeout(40)
+                continue
+            if s['banner']:
+                page.locator('#banner button.primary').first.click(); continue
+            if s['busy']:
+                page.wait_for_timeout(30); continue
+            if s['ph'] in ('opening', 'preroll'):
+                dbl = page.locator('#btnDouble')
+                if dbl.is_visible() and dbl.is_enabled() and rng.random() < 0.1:
+                    dbl.click()
+                else:
+                    page.click('#btnRoll')
+                page.wait_for_timeout(40); continue
+            if s['ph'] == 'move':
+                srcs = page.evaluate("""(() => { const B = window.__bg, P = B.S.g.P, o = [];
+                    for (let s = 25; s >= 1; s--) if (P[s] > 0) { const d = B.destinations(s); if (d.size) o.push([s, [...d.keys()]]); }
+                    return o; })()""")
+                if not srcs:
+                    page.wait_for_timeout(40); continue
+                src, dests = rng.choice(srcs); dst = rng.choice(dests)
+                sx, sy = (477, 400) if src == 25 else (page.evaluate(f'window.__bg.pointX({src})'), 70 if src >= 13 else 620)
+                dx, dy = (938, 520) if dst == 0 else (page.evaluate(f'window.__bg.pointX({dst})'), 150 if dst >= 13 else 540)
+                if rng.random() < 0.3:   # drag
+                    page.mouse.move(*pt(sx, sy)); page.mouse.down()
+                    page.mouse.move(*pt((sx + dx) / 2, (sy + dy) / 2), steps=4); page.mouse.move(*pt(dx, dy), steps=4)
+                    page.mouse.up()
+                else:                    # click: moves by the higher die
+                    page.mouse.click(*pt(sx, sy))
+                stats['moves'] += 1
+                page.wait_for_timeout(20)
+                undo = page.locator('#btnUndo')
+                if undo.is_visible() and undo.is_enabled() and rng.random() < 0.05:
+                    undo.click()
+                done = page.locator('#btnDone')
+                if done.is_visible() and done.is_enabled():
+                    done.click()
+                continue
+            page.wait_for_timeout(40)
+        final = st()
+        browser.close()
+    ok = not errors and not stats['layout_problems']
+    print(f"{'PASS' if ok else 'FAIL'}  {name}: {stats['moves']} moves, game {final['game']}, score {final['score']}, "
+          f"{final['dec']} decisions rated, panels seen: {stats['panels']}")
+    for e in errors[:10]:
+        print('      error:', e)
+    for l in sorted(stats['layout_problems']):
+        print('      layout:', l)
+    return ok
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--steps', type=int, default=600)
+    ap.add_argument('--level', default='hard', choices=['easy', 'medium', 'hard', 'perfect'])
+    ap.add_argument('--only', choices=list(VIEWPORTS))
+    ap.add_argument('--seed', type=int, default=1)
+    a = ap.parse_args()
+    names = [a.only] if a.only else list(VIEWPORTS)
+    results = [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
+    sys.exit(0 if all(results) else 1)

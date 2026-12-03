@@ -1,0 +1,138 @@
+# Backgammon Coach
+
+A browser backgammon game whose purpose is to make the human player better. You play **Bert**, a computer
+opponent with four strengths (Easy, Medium, Hard, Perfect). A coach rates every checker play and cube decision,
+stops the game on blunders and explains what went wrong and why. Matches go to 5 points by default, with the
+doubling cube and the Crawford rule. Everything runs locally in the browser: no server, no external API calls.
+
+The owner (Evert) writes in Dutch but the game's interface is in English. Keep UI text in English unless asked.
+
+## Where things are
+
+```
+src/backgammon.html        the whole game: page, styles, engine, trained network weights, interface (one file)
+tools/extract.mjs          copies the engine and weights out of the HTML into build/ for Node tests
+tests/engine/              Node checks: move generation, bear-off database, self-play at every level
+tests/browser/             Playwright play-through on desktop, phone portrait and phone landscape
+tests/gnubg/               scores Bert's choices against GNU Backgammon (needs gnubg installed)
+```
+
+The single self-contained HTML file is the deliverable: it is what gets published and shared. If the source is
+split into separate files, add a build step that produces one self-contained HTML file again, and keep the
+`<script id="bgEngineSrc">` element (the background worker is built from its text, see below).
+
+## How to test
+
+Run these after every change, and add tests for new behaviour.
+
+```
+node tools/extract.mjs && node tests/engine/engine.test.cjs     # ~1 s, no dependencies
+pip install playwright && python -m playwright install chromium  # once
+python tests/browser/playthrough.py                              # ~3 min; fails on any page error or layout overflow
+```
+
+Strength checks against GNU Backgammon (`brew install gnubg`, `apt install gnubg`, or gnubg.org on Windows):
+
+```
+node tests/gnubg/make_positions.cjs <category> 40      # bearoff, race, bearoff_contact, gammon_save, gammon_win, midgame
+gnubg -t -q -p tests/gnubg/score.py                    # or BG_CAT=<category> gnubg -t -q -p tests/gnubg/score.py
+```
+
+Baseline from 3 December 2026 (40 positions per category, error rate = average equity loss x 500, lower is better;
+"matched" = chose GNU Backgammon's 2-ply best play):
+
+| Category | Hard: matched / error rate | Perfect: matched / error rate |
+|---|---|---|
+| bearoff (no contact) | 38/40 / 0.3 | 40/40 / 0.0 |
+| race | 20/40 / 3.0 | 20/40 / 2.8 |
+| midgame (contact) | 27/40 / 4.8 | 31/40 / 2.7 |
+| bearoff_contact | 33/40 / 14.5 | 35/40 / 3.4 |
+| gammon_win (race) | 18/40 / 17.4 | 13/40 / 20.4 |
+| gammon_save (race) | 18/40 / 43.9 | 16/40 / 59.6 |
+
+Don't call an engine change an improvement unless these numbers (on the same seeds, or more positions) improve.
+
+## Architecture of the HTML file
+
+**Engine** (`<script id="bgEngineSrc">`, exported as `window.BGEngine`, and as a CommonJS module for Node):
+- Position: `Int8Array(52)`. `[0..25]` is the side to move, `[26..51]` the opponent, each in its own numbering:
+  index 0 = borne off, 1..24 = points (moving towards 0), 25 = bar. Bert's point j is the human's point 25 - j.
+- `genMoves` returns unique resulting positions with their steps; it enforces "use both dice / the larger die".
+- Evaluation: a TD self-play neural network, 201 inputs, 80 hidden, 5 outputs (win, win gammon, win backgammon,
+  lose gammon, lose backgammon) for the side that just moved. About 530,000 self-play games. Weights are the
+  base64 string `window.BG_WEIGHTS` (Float32: W1 201x80, B1 80, W2 5x80, B2 5).
+- Corrections on top of the network: a race model (`raceG`/`raceWin`, fitted to Tom Keith's 50,000 rolled-out
+  race positions), gammon calibration for contact positions (`GAMMON_CAL`, fitted to GNU Backgammon rollouts),
+  opening book and reply book (GNU Backgammon rollouts), and the exact one-sided bear-off database
+  (`buildBearoff`, 54,264 positions, built at page load) when both sides are bearing off.
+- Match equity: Kazaross-XG2 table plus post-Crawford values; all decisions use match winning chances (`mwc`).
+- Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE`.
+- Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move; Perfect re-ranks the best
+  candidates one opponent roll ahead (2-ply) and uses the bear-off database.
+- Coach analysis: `analyzePlay` (2-ply ranking), `rollDetail`/`rollStories` (which opponent rolls punish the
+  played move), `explainMove` (rule-based "general principles").
+
+**Background worker** (`Calc`): Perfect's search and the coach analysis run in a Web Worker built from the
+engine script's text. If workers are blocked it falls back to the main thread. Always call heavy engine
+functions through `Calc.call(name, args)`.
+
+**Interface**: SVG board, state in `S` (`S.g` game, `S.match`, `S.ts` turn state, `S.stats`, `S.gstats`).
+Every await goes through `hold()`; starting a new match bumps `EPOCH` so in-flight flows (animations,
+Bert thinking, open panels) never resume. Test hook: `window.__bg`.
+
+**Saved in the browser** (localStorage): `bgcoach.settings`, `bgcoach.practice` (saved blunders and progress),
+`bgcoach.stats` (all-time and per-day error rates, Best-streak record).
+
+## Product decisions (keep these unless the owner asks otherwise)
+
+Coach and ratings
+- Move rating by equity loss: Best < 0.005, Good < 0.04, Inaccuracy < 0.08, Blunder otherwise.
+- Badge on the board's bar for the last move: Best blue with a star (one subtle pop, no pulsing), Good green,
+  Inaccuracy amber, Blunder red, "Hard to judge" grey. Hover or tap shows the played and stronger move.
+  The badge ignores the pointer during the human's move (it must not block bar checkers).
+- Best-move streak shown inside the badge from 2 in a row; personal record saved.
+- Blunder (and cube blunder) explanations open as a modal on top of the board. "Show stronger play" and the
+  clickable rolls shrink the modal to a bar so the board is visible.
+- Explanations come first from the roll-by-roll analysis ("after your play, Bert hits you with ..."), then
+  rule-based "general principles". Only mention blocking points when an opponent checker is still behind them.
+- Score-aware: no gammon advice when a gammon can't change the match result; no doubling when one game wins it.
+- Racing to save a gammon with under 10% winning chances: never call a move a blunder; show "Hard to judge",
+  don't count it in stats or practice (the engine is unreliable there, see baseline).
+- Missed double: flagged once per game unless the cube changes.
+- Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
+- Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
+- Statistics summary only at the end of the match, not after each game.
+
+Play and controls
+- The computer is called Bert; use "he/his".
+- A single click on a checker moves it by the higher die if legal, otherwise the other die. Dragging also works.
+  Hovering a checker highlights its destinations.
+- Dice of the last roll stay visible until the next roll. Move list newest first.
+- New match works at any moment (own confirmation layer, cancels in-flight flows).
+- Resign: single / gammon / backgammon; Bert may decline. Bert offers to resign when he can't win, conceding the
+  most likely result (never more than the human needs for the match); the human may decline and play on.
+- Practice: only blunders are saved, at most 15 per kind of mistake. The Practice button shows a dot, not a
+  count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
+  play is hidden unless the player chooses to see it (then the attempt doesn't count).
+- Phone landscape: board at full height, slim rail (score, status, buttons, "Coach & menu"), everything else in a
+  drawer that swipes in from the right. Full-screen button (F key on desktop); iPhone Safari doesn't support it.
+- No layout jumps: fixed space under the board for panels, keep the user's scroll position.
+
+## Known weaknesses and lost work
+
+- Gammon decisions in races are weak (see baseline). A first attempt (a small gammon network fitted to 48,000
+  GNU Backgammon 0-ply evaluations) improved the estimates but not the move choices, so it was not shipped.
+  Better: deeper search or rollouts for these positions, or train on 2-ply/rollout labels.
+- Bearing off against contact is noticeably weaker on Hard than Perfect.
+- The original TD self-play trainer (C) was lost. The trained weights are in the HTML; retraining needs a new
+  trainer that reproduces the input encoding of `evalNet` exactly.
+- Saved progress lives in browser storage per web address: moving to a new host starts empty. An export/import
+  option in Settings would let the owner carry it over.
+
+## Ideas for next steps
+
+- Retrain or extend the network on a real machine (more hidden units, rollout-labelled positions, separate
+  race/contact nets), measuring every step with tests/gnubg.
+- Rollouts in a worker for close decisions on Perfect and for the coach.
+- Export/import of saved progress.
+- Host on GitHub Pages; optionally wrap as an Android app (WebView, built by GitHub Actions).

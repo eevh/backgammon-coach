@@ -1,0 +1,113 @@
+// Engine checks that need nothing but Node.
+// Run: node tools/extract.mjs && node tests/engine/engine.test.cjs
+//
+// 1. Legal-move generation agrees with an independent brute-force rules checker over thousands of positions
+//    reached in self-play (includes hits, bar entry, bear-off, "must use both dice / the larger die" rules).
+// 2. Every generated play replays step by step to the same resulting position.
+// 3. The exact one-sided bear-off database matches hand-calculated and simulated values.
+// 4. A full self-play game finishes at every difficulty level.
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..', '..');
+const E = require(path.join(root, 'build', 'engine.cjs'));
+E.loadWeights(fs.readFileSync(path.join(root, 'build', 'weights.b64'), 'utf8'));
+
+let failures = 0;
+const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) failures++; };
+
+let seed = 12345;
+const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+const die = () => 1 + Math.floor(rnd() * 6);
+
+// ---------- 1 + 2: move generation ----------
+function brute(P, a, b) {
+  const res = new Map();
+  function rec(Q, dice, used, first) {
+    let moved = false;
+    for (let i = 0; i < dice.length; i++) {
+      if (i > 0 && dice[i] === dice[i - 1]) continue;
+      const d = dice[i];
+      for (let s = 25; s >= 1; s--) {
+        const r = E.step(Q, s, d);
+        if (r) { moved = true; rec(r.P, dice.slice(0, i).concat(dice.slice(i + 1)), used + 1, used === 0 ? d : first); }
+      }
+    }
+    if (!moved) {
+      const k = E.key(Q), e = res.get(k);
+      if (!e || e.used < used || (e.used === used && used === 1 && first > e.first)) res.set(k, { used, first });
+    }
+  }
+  rec(P, a === b ? [a, a, a, a] : [Math.max(a, b), Math.min(a, b)], 0, 0);
+  let mx = 0; for (const v of res.values()) mx = Math.max(mx, v.used);
+  const hi = Math.max(a, b); let anyHi = false;
+  if (mx === 1 && a !== b) for (const v of res.values()) if (v.used === 1 && v.first === hi) anyHi = true;
+  const out = new Set();
+  for (const [k, v] of res) if (v.used === mx && !(mx === 1 && a !== b && anyHi && v.first !== hi)) out.add(k);
+  return out;
+}
+{
+  const ctx = { myAway: 5, oppAway: 5, cube: 1, pc: false };
+  let P = E.startPos(), bad = 0, replayBad = 0, n = 0;
+  for (let g = 0; g < 3000; g++) {
+    const a = die(), b = die();
+    const gm = E.genMoves(P, a, b);
+    const s1 = new Set(gm.map(c => c.key)), s2 = brute(P, a, b);
+    let same = s1.size === s2.size; if (same) for (const k of s1) if (!s2.has(k)) same = false;
+    if (!same) bad++;
+    for (const c of gm) {
+      let Q = P, ok = true;
+      for (const [f, t, h, d] of c.steps) { const r = E.step(Q, f, d); if (!r || r.to !== t || r.hit !== h) { ok = false; break; } Q = r.P; }
+      if (!ok || E.key(Q) !== c.key) replayBad++;
+    }
+    n++;
+    const m = E.chooseMove(P, a, b, ctx, 'medium', rnd);
+    if (m.pos[0] === 15) { P = E.startPos(); continue; }
+    P = E.swap(m.pos);
+  }
+  check(bad === 0, `move generation matches brute force on ${n} positions (${bad} mismatches)`);
+  check(replayBad === 0, `every generated play replays to its position (${replayBad} failures)`);
+}
+
+// ---------- 3: bear-off database ----------
+{
+  const it = E.buildBearoff(); let r; do { r = it.next(); } while (!r.done);
+  check(E.boReady(), 'bear-off database builds');
+  const Q = new Int8Array(52);
+  Q[6] = 1; Q[0] = 14;
+  check(Math.abs(E.boMean(Q, 0) - 1.25) < 1e-4, `one checker on the 6-point needs 1.25 rolls on average (got ${E.boMean(Q, 0).toFixed(4)})`);
+  const R = new Int8Array(52); R[1] = 1; R[0] = 14;
+  check(Math.abs(E.boMean(R, 0) - 1) < 1e-6, 'one checker on the 1-point needs exactly 1 roll');
+  // simulate a 15-checker bear-off with the database's own greedy play and compare the mean
+  const S = new Int8Array(52); for (const [p, k] of [[6, 3], [5, 3], [4, 3], [3, 2], [2, 2], [1, 2]]) S[p] = k; S[26 + 6] = 15;
+  const exact = E.boMean(S, 0);
+  let tot = 0; const N = 20000;
+  for (let i = 0; i < N; i++) {
+    let X = S.slice(), rolls = 0;
+    while (X[0] < 15 && rolls < 100) {
+      const cands = E.genMoves(X, die(), die(), false);
+      let best = null, bm = 1e9;
+      for (const c of cands) { const v = c.pos[0] === 15 ? 0 : E.boMean(c.pos, 0); if (v < bm) { bm = v; best = c.pos; } }
+      X = best; rolls++;
+    }
+    tot += rolls;
+  }
+  const sim = tot / N;
+  check(Math.abs(sim - exact) < 0.05, `15-checker bear-off: database ${exact.toFixed(3)} rolls vs simulated ${sim.toFixed(3)}`);
+}
+
+// ---------- 4: full games finish at every level ----------
+for (const level of ['easy', 'medium', 'hard', 'perfect']) {
+  let P = E.startPos(), plies = 0, done = false;
+  const ctx = { myAway: 5, oppAway: 5, cube: 1, pc: false };
+  const t0 = Date.now();
+  while (plies < 400) {
+    const m = E.chooseMove(P, die(), die(), ctx, level, rnd);
+    plies++;
+    if (m.pos[0] === 15) { done = true; break; }
+    P = E.swap(m.pos);
+  }
+  check(done, `self-play game finishes on ${level} (${plies} moves, ${Date.now() - t0} ms)`);
+}
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
+process.exit(failures ? 1 : 0);
