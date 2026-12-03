@@ -1,0 +1,1639 @@
+(function () {
+'use strict';
+const E = window.BGEngine;
+E.loadWeights(window.BG_WEIGHTS);
+
+/* ---------- background worker: Perfect search, coach analysis, bear-off database ---------- */
+const Calc = (function () {
+  const WORKER_MAIN = `
+;(function () {
+  const E = self.BGEngine; let building = false;
+  self.onmessage = function (e) {
+    const m = e.data;
+    if (m.type === 'init') {
+      E.loadWeights(m.weights); E.setExact(true); self.postMessage({ type: 'ready' });
+      if (!building) { building = true; const it = E.buildBearoff();
+        (function run() { const t0 = Date.now(); let r; do { r = it.next(); } while (!r.done && Date.now() - t0 < 40);
+          if (r.done) self.postMessage({ type: 'bo' }); else setTimeout(run, 0); })(); }
+      return;
+    }
+    if (m.type === 'call') {
+      let res = null, err = null;
+      try { res = E[m.fn].apply(null, m.args); } catch (x) { err = String(x && x.stack || x); }
+      self.postMessage({ type: 'res', id: m.id, res: res, err: err });
+    }
+  };
+})();`;
+  let w = null, ready = false, seq = 0, mainBuilt = false;
+  const pend = new Map();
+  const info = { mode: 'starting', bearoff: false };
+  function runMain(fn, args) { E.setExact(true); try { return E[fn].apply(null, args); } finally { E.setExact(false); } }
+  function buildMain() {
+    if (mainBuilt) return; mainBuilt = true;
+    const it = E.buildBearoff();
+    (function run() { const t0 = performance.now(); let r; do { r = it.next(); } while (!r.done && performance.now() - t0 < 12);
+      if (r.done) info.bearoff = true; else setTimeout(run, 16); })();
+  }
+  function fail() {
+    if (w) { try { w.terminate(); } catch (_) { /* ignore */ } }
+    w = null; ready = false; info.mode = 'main';
+    for (const [id, p] of pend) { try { p.res(runMain(p.fn, p.args)); } catch (x) { p.rej(x); } pend.delete(id); }
+    buildMain();
+  }
+  function start() {
+    try {
+      const src = document.getElementById('bgEngineSrc').textContent + WORKER_MAIN;
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      w = new Worker(url);
+      w.onmessage = e => {
+        const m = e.data;
+        if (m.type === 'ready') { ready = true; info.mode = 'worker'; }
+        else if (m.type === 'bo') info.bearoff = true;
+        else if (m.type === 'res') {
+          const p = pend.get(m.id); if (!p) return; pend.delete(m.id);
+          if (m.err) { try { p.res(runMain(p.fn, p.args)); } catch (x) { p.rej(x); } } else p.res(m.res);
+        }
+      };
+      w.onerror = ev => { if (ev && ev.preventDefault) ev.preventDefault(); fail(); };
+      w.postMessage({ type: 'init', weights: window.BG_WEIGHTS });
+      setTimeout(() => { if (!ready && w) fail(); }, 3000);
+    } catch (e) { fail(); }
+  }
+  // A worker that stalls or is killed without an error event would leave a call waiting forever.
+  // The slowest calls take about 150 ms on a desktop, so after CALL_TIMEOUT the worker is presumed
+  // stuck: fail() switches to main-thread mode and reruns every pending call there.
+  const CALL_TIMEOUT = 12000;
+  function call(fn, args) {
+    if (!w) return hold(Promise.resolve().then(() => runMain(fn, args)));
+    return hold(new Promise((res, rej) => {
+      const id = ++seq;
+      const timer = setTimeout(() => { if (pend.has(id)) fail(); }, CALL_TIMEOUT);
+      pend.set(id, { fn, args, res: v => { clearTimeout(timer); res(v); }, rej: x => { clearTimeout(timer); rej(x); } });
+      w.postMessage({ type: 'call', id, fn, args });
+    }));
+  }
+  return { start, call, info };
+})();
+
+const $ = id => document.getElementById(id);
+
+/* ---------- geometry & colours ---------- */
+const G = { W: 1000, H: 690, top: 36, bot: 654, mid: 345, ph: 262, pw: 62, r: 28, lx: 70, bx: 442, bw: 70, rx: 512, tx: 896, tw: 84 };
+const C = { frame: '#3D2B20', frameEdge: '#2C1F17', field: '#1B4A5C', tray: '#143B4A', bone: '#E3D6BC', olive: '#8A934C', num: '#CDB99C', saffron: '#F2B33D', hRim: '#33444B', cRim: '#5E1120' };
+const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function rng() { try { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; } catch (e) { return Math.random(); } }
+const rollDie = () => 1 + Math.floor(rng() * 6);
+/* Every await in the game goes through hold(): starting a new match bumps EPOCH, and any flow that was
+   waiting (an animation, the computer thinking, an open panel) simply never resumes. */
+let EPOCH = 0;
+function hold(p) { const ep = EPOCH; return p.then(v => (ep === EPOCH ? v : new Promise(() => {}))); }
+const sleep = ms => hold(new Promise(r => setTimeout(r, ms)));
+const nextFrame = () => hold(new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
+const pct = x => (x * 100).toFixed(1) + '%';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ---------- settings ---------- */
+const DEF = { level: 'medium', matchLength: 5, alerts: 'blunders', autoDone: true, autoForced: true, showPips: true, showNumbers: true, speed: 'normal', showLast: true };
+function loadJSON(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ? Object.assign({}, d, v) : Object.assign({}, d); } catch (e) { return Object.assign({}, d); } }
+function saveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+const ST = loadJSON('bgcoach.settings', DEF);
+const LEVEL_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard', perfect: 'Perfect' };
+
+/* ---------- state ---------- */
+const S = { match: null, g: null, ts: null, stats: null, sel: null, dests: null, drag: null, busy: false,
+  preview: null, hidden: [], extra: [], ghost: null, moving: null, lastCpu: null, hover: null };
+
+function newStats() { return { dec: 0, loss: 0, inacc: 0, blund: 0 }; }
+/* lasting stats: all time plus one bucket per day (kept 60 days), for the "last 7 days" figure */
+const SKEY = 'bgcoach.stats';
+function dayKey(t) { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+let LSTATS = (function () {
+  let v = null; try { v = JSON.parse(localStorage.getItem(SKEY)); } catch (e) { /* ignore */ }
+  if (!v || !v.total || !v.days) v = { total: newStats(), days: {} };
+  const cut = dayKey(Date.now() - 60 * 864e5); for (const k of Object.keys(v.days)) if (k < cut) delete v.days[k];
+  return v;
+})();
+function saveLStats() { try { localStorage.setItem(SKEY, JSON.stringify(LSTATS)); } catch (e) { /* ignore */ } }
+function todayStats() { const k = dayKey(Date.now()); return LSTATS.days[k] || (LSTATS.days[k] = newStats()); }
+function weekStats() {
+  const cut = dayKey(Date.now() - 6 * 864e5), w = newStats();
+  for (const [k, st] of Object.entries(LSTATS.days)) if (k >= cut) { w.dec += st.dec; w.loss += st.loss; w.inacc += st.inacc; w.blund += st.blund; }
+  return w;
+}
+function bumpStats(st, loss, sev, k) { st.dec += k; st.loss += k * loss; if (sev === 'inaccuracy') st.inacc += k; if (sev === 'blunder') st.blund += k; if (sev === 'best') st.best = (st.best || 0) + k; }
+function prText(st) { return st.dec ? (Math.max(0, st.loss) / st.dec * 500).toFixed(1) : '–'; }
+
+/* ---------- board drawing ---------- */
+function pointX(hp) {
+  if (hp <= 6) return G.rx + (6 - hp) * G.pw + G.pw / 2;
+  if (hp <= 12) return G.lx + (12 - hp) * G.pw + G.pw / 2;
+  if (hp <= 18) return G.lx + (hp - 13) * G.pw + G.pw / 2;
+  return G.rx + (hp - 19) * G.pw + G.pw / 2;
+}
+const isTop = hp => hp >= 13;
+function stackStep(n) { return n <= 5 ? 2 * G.r : Math.min(2 * G.r, (8 * G.r) / (n - 1)); }
+function slotXY(side, own, idx, n) {
+  if (own === 25) { const st = n > 1 ? Math.min(2 * G.r, 220 / (n - 1)) : 0; return [G.bx + G.bw / 2, side === 0 ? G.mid + 40 + idx * st : G.mid - 40 - idx * st]; }
+  if (own === 0) return [G.tx + G.tw / 2, side === 0 ? G.bot - 12 - idx * 16 : G.top + 12 + idx * 16];
+  const hp = side === 0 ? own : 25 - own;
+  const off = G.r + 2 + idx * stackStep(n);
+  return [pointX(hp), isTop(hp) ? G.top + off : G.bot - off];
+}
+const cnt = (P, side, own) => P[(side ? 26 : 0) + own];
+function triPts(hp) {
+  const x = pointX(hp), h = G.pw / 2 - 3;
+  return isTop(hp) ? `${x - h},${G.top} ${x + h},${G.top} ${x},${G.top + G.ph}` : `${x - h},${G.bot} ${x + h},${G.bot} ${x},${G.bot - G.ph}`;
+}
+function drawStatic() {
+  let s = `<defs>
+    <radialGradient id="gH" cx="36%" cy="30%" r="78%"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#F4EFE4"/><stop offset="1" stop-color="#D6CAB1"/></radialGradient>
+    <radialGradient id="gC" cx="36%" cy="30%" r="78%"><stop offset="0" stop-color="#CF4A61"/><stop offset=".55" stop-color="#A2263B"/><stop offset="1" stop-color="#6E1526"/></radialGradient>
+    <linearGradient id="gF" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4A3427"/><stop offset="1" stop-color="#33241A"/></linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="2.2" stdDeviation="2" flood-color="#000" flood-opacity=".38"/></filter>
+    <marker id="ah0" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="3.4" markerHeight="3.4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${C.saffron}"/></marker>
+    <marker id="ah1" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#F08C9C"/></marker>
+  </defs>`;
+  s += `<rect x="0" y="0" width="${G.W}" height="${G.H}" rx="22" fill="url(#gF)"/>`;
+  s += `<rect x="${G.lx}" y="${G.top}" width="${6 * G.pw}" height="${G.bot - G.top}" rx="5" fill="${C.field}"/>`;
+  s += `<rect x="${G.rx}" y="${G.top}" width="${6 * G.pw}" height="${G.bot - G.top}" rx="5" fill="${C.field}"/>`;
+  s += `<rect x="${G.tx}" y="${G.top}" width="${G.tw}" height="${G.mid - 14 - G.top}" rx="6" fill="${C.tray}"/>`;
+  s += `<rect x="${G.tx}" y="${G.mid + 14}" width="${G.tw}" height="${G.bot - G.mid - 14}" rx="6" fill="${C.tray}"/>`;
+  s += `<line x1="${G.bx + G.bw / 2}" y1="${G.top + 6}" x2="${G.bx + G.bw / 2}" y2="${G.bot - 6}" stroke="#000" stroke-opacity=".18" stroke-width="2"/>`;
+  for (let hp = 1; hp <= 24; hp++) s += `<polygon points="${triPts(hp)}" fill="${hp % 2 ? C.bone : C.olive}"/>`;
+  s += `<g id="nums">`;
+  for (let hp = 1; hp <= 24; hp++) s += `<text x="${pointX(hp)}" y="${isTop(hp) ? 25 : G.H - 13}" text-anchor="middle" font-size="14" font-weight="500" fill="${C.num}">${hp}</text>`;
+  s += `</g><g id="hl"></g><g id="dyn"></g><g id="fx"></g>`;
+  $('board').innerHTML = s;
+}
+function checkerSVG(side, x, y, label, extra) {
+  return `<g transform="translate(${x.toFixed(1)},${y.toFixed(1)})"${extra || ''}><circle r="${G.r}" fill="url(#g${side ? 'C' : 'H'})" stroke="${side ? C.cRim : C.hRim}" stroke-width="1.6" filter="url(#sh)"/>` +
+    `<circle r="${G.r - 9}" fill="none" stroke="${side ? 'rgba(255,214,222,.3)' : 'rgba(40,55,60,.2)'}" stroke-width="1.5"/>` +
+    (label ? `<text y="7" text-anchor="middle" font-size="20" font-weight="700" fill="${side ? '#FBEDEF' : '#1D2B31'}">${label}</text>` : '') + `</g>`;
+}
+function hiddenCount(side, own) { let k = 0; for (const h of S.hidden) if (h.side === side && h.own === own) k++; return k; }
+function stackSVG(side, own, n) {
+  let s = ''; const hide = hiddenCount(side, own);
+  for (let i = 0; i < n - hide; i++) {
+    const [x, y] = slotXY(side, own, i, n);
+    s += checkerSVG(side, x, y, (i === n - hide - 1 && n - hide >= 6 && own !== 0) ? String(n - hide) : '');
+  }
+  return s;
+}
+function offSVG(side, n) {
+  let s = ''; const hide = hiddenCount(side, 0);
+  for (let i = 0; i < n - hide; i++) {
+    const [x, y] = slotXY(side, 0, i, n);
+    s += `<rect x="${x - 33}" y="${y - 6.5}" width="66" height="13" rx="3.5" fill="${side ? '#A2263B' : '#F1EADC'}" stroke="${side ? C.cRim : C.hRim}" stroke-width="1.2"/>`;
+  }
+  return s;
+}
+const PIPS = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] };
+function dieSVG(x, y, v, side, used, sz) {
+  const h = sz / 2, o = sz * 0.26;
+  let s = `<g opacity="${used ? 0.42 : 1}"><rect x="${x - h}" y="${y - h}" width="${sz}" height="${sz}" rx="${sz * 0.2}" fill="${side ? '#A2263B' : '#F8F4EB'}" stroke="${side ? C.cRim : C.hRim}" stroke-width="1.5" filter="url(#sh)"/>`;
+  for (const [dx, dy] of PIPS[v]) s += `<circle cx="${(x + dx * o).toFixed(1)}" cy="${(y + dy * o).toFixed(1)}" r="${(sz * 0.088).toFixed(1)}" fill="${side ? '#F8EDE2' : '#1D2B31'}"/>`;
+  return s + '</g>';
+}
+function diceSVG() {
+  const g = S.g; let s = '';
+  if (g.opening) {
+    const o = g.opening;
+    if (o.h) s += dieSVG(G.rx + 3 * G.pw, G.mid, o.h, 0, false, 54);
+    if (o.c) s += dieSVG(G.lx + 3 * G.pw, G.mid, o.c, 1, false, 54);
+    return s;
+  }
+  const d = g.dice; if (!d) return '';
+  const cx = d.side === 0 ? G.rx + 3 * G.pw : G.lx + 3 * G.pw;
+  const n = d.vals.length, sz = n > 2 ? 46 : 54, gap = sz + 10;
+  d.vals.forEach((v, i) => { s += dieSVG(cx + (i - (n - 1) / 2) * gap, G.mid, v, d.side, d.used[i], sz); });
+  return s;
+}
+function cubeSVG() {
+  const g = S.g, v = g.cube === 1 ? 64 : g.cube;
+  const y = g.owner === -1 ? G.mid - 26 : g.owner === 0 ? G.bot - 58 : G.top + 6;
+  const live = g.phase === 'preroll' && canDouble(0) && !S.busy;
+  return `<g opacity="${g.crawford ? 0.38 : 1}" style="cursor:${live ? 'pointer' : 'default'}"><rect x="9" y="${y}" width="52" height="52" rx="9" fill="#F3EBDB" stroke="${live ? C.saffron : '#2A1C14'}" stroke-width="${live ? 3 : 1.5}" filter="url(#sh)"/>` +
+    `<text x="35" y="${y + 35}" text-anchor="middle" font-size="${v >= 10 ? 22 : 26}" font-weight="700" fill="#2A1C14">${v}</text></g>`;
+}
+function pipSVG(P) {
+  if (!ST.showPips) return '';
+  const cp = E.pips(P, 26), hp = E.pips(P, 0), x = G.tx + G.tw / 2;
+  return `<text x="${x}" y="${G.mid - 24}" text-anchor="middle" font-size="19" font-weight="700" fill="#F3C6CE">${cp}</text>` +
+    `<text x="${x}" y="${G.mid - 44}" text-anchor="middle" font-size="11.5" fill="#9FC0CB">pips</text>` +
+    `<text x="${x}" y="${G.mid + 42}" text-anchor="middle" font-size="19" font-weight="700" fill="#F4EFE4">${hp}</text>` +
+    `<text x="${x}" y="${G.mid + 60}" text-anchor="middle" font-size="11.5" fill="#9FC0CB">pips</text>`;
+}
+function curPos() { return S.preview ? S.preview.P : S.g.P; }
+function updateRating() {
+  const el = $('rating'), r = S.rating;
+  if (!r || S.practice) { el.hidden = true; el.dataset.k = ''; return; }
+  const k = r.sev + '|' + r.um + '|' + (r.streak || 0);
+  if (el.dataset.k === k && !el.hidden) return;
+  const sym = { best: '★', good: '✓', inaccuracy: '?', blunder: '??', unclear: '≈' }[r.sev], word = { best: 'Best', good: 'Good', inaccuracy: 'Inaccuracy', blunder: 'Blunder', unclear: 'Hard to judge' }[r.sev];
+  const streakTxt = r.sev === 'best' && r.streak >= 2 ? ` That’s ${r.streak} Best moves in a row${r.record ? ', a new personal record' : `; your record is ${LSTATS.bestStreak || r.streak}`}.` : '';
+  const tip = r.sev === 'best' ? `You played <b>${esc(r.um)}</b>, the strongest play.${streakTxt}`
+    : `You played <b>${esc(r.um)}</b>. Strongest was <b>${esc(r.bm)}</b>, which is ${r.loss.toFixed(3)} better.${r.sev === 'good' ? ' A tiny difference.' : ' The Coach panel explains why.'}`;
+  el.className = 'rating ' + r.sev; el.innerHTML = `<span class="sym" aria-hidden="true">${sym}</span>${word}${r.sev === 'best' && r.streak >= 2 ? `<span class="streak${r.record ? ' rec' : ''}">${r.record ? 'New record: ' + r.streak : r.streak + ' in a row'}</span>` : ''}<span class="tip" role="tooltip">${tip}</span>`;
+  el.removeAttribute('title'); el.tabIndex = 0;
+  el.onclick = e => { if (!e.target.closest('.tip')) el.classList.toggle('open'); };
+  el.setAttribute('aria-label', `Last move rated ${word}`);
+  el.hidden = false; el.dataset.k = k;
+  void el.offsetWidth; el.classList.add('pop');
+}
+function render() {
+  if (!S.g) return;
+  const P = curPos(); let s = '';
+  for (let hp = 1; hp <= 24; hp++) {
+    const nh = P[hp], nc = P[26 + 25 - hp];
+    if (nh) s += stackSVG(0, hp, nh);
+    if (nc) s += stackSVG(1, 25 - hp, nc);
+  }
+  if (P[25]) s += stackSVG(0, 25, P[25]);
+  if (P[51]) s += stackSVG(1, 25, P[51]);
+  s += offSVG(0, P[0]) + offSVG(1, P[26]);
+  for (const e of S.extra) s += checkerSVG(e.side, e.x, e.y, '');
+  s += cubeSVG() + (S.preview ? '' : diceSVG()) + pipSVG(P);
+  $('dyn').innerHTML = s;
+  $('nums').style.display = ST.showNumbers ? '' : 'none';
+  updateRating();
+  $('rating').classList.toggle('passive', !!(S.g && S.g.phase === 'move'));
+  const bmod = $('boardModal');
+  if (bmod && !bmod.hidden) {
+    bmod.classList.toggle('peek', !!S.preview);
+    const pt = $('peekText');
+    if (pt && S.preview) pt.textContent = S.preview.side === 0 ? (S.preview.label || 'Showing the stronger play.') : ($('pvNote') ? $('pvNote').textContent.replace(/ Click the roll again to hide it\.$/, '') : '');
+  }
+  renderHL(); renderFX();
+}
+function renderHL() {
+  let s = '';
+  const D = S.dests || (S.hv && S.hv.dests), em = S.dests ? S.hover : (S.hv && S.hv.click);
+  if (D && !S.preview) {
+    for (const to of D.keys()) {
+      const hov = em === to;
+      if (to === 0) s += `<rect x="${G.tx + 3}" y="${G.mid + 17}" width="${G.tw - 6}" height="${G.bot - G.mid - 20}" rx="6" fill="${C.saffron}" fill-opacity="${hov ? 0.45 : 0.22}" stroke="${C.saffron}" stroke-width="3"/>`;
+      else s += `<polygon points="${triPts(to)}" fill="${C.saffron}" fill-opacity="${hov ? 0.6 : 0.34}" stroke="${C.saffron}" stroke-width="2.5" stroke-linejoin="round"/>`;
+    }
+  }
+  $('hl').innerHTML = s;
+}
+function arrowsSVG(Pstart, side, steps, color, op, width) {
+  let P = Pstart, s = '';
+  for (const [f, t, , d] of steps) {
+    const n0 = cnt(P, side, f); const [x0, y0] = slotXY(side, f, Math.max(0, n0 - 1), Math.max(1, n0));
+    const Ps = side === 0 ? P : E.swap(P); const r = E.step(Ps, f, d); if (!r) break;
+    const P1 = side === 0 ? r.P : E.swap(r.P);
+    const n1 = cnt(P1, side, t); const [x1, y1] = slotXY(side, t, n1 - 1, n1);
+    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1, bend = Math.min(70, len * 0.22);
+    const cx = (x0 + x1) / 2 - dy / len * bend, cy = (y0 + y1) / 2 + dx / len * bend;
+    const ex = x1 - dx / len * 10, ey = y1 - dy / len * 10;
+    s += `<circle cx="${x0}" cy="${y0}" r="${width * 1.3}" fill="${color}" fill-opacity="${op}"/>`;
+    s += `<path d="M${x0.toFixed(1)},${y0.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}" fill="none" stroke="${color}" stroke-opacity="${op}" stroke-width="${width}" stroke-linecap="round" marker-end="url(#ah${side})"/>`;
+    P = P1;
+  }
+  return s;
+}
+function renderFX() {
+  const g = S.g; let s = '';
+  if (S.preview) s += arrowsSVG(S.preview.P, S.preview.side || 0, S.preview.steps, S.preview.side ? '#F08C9C' : C.saffron, 0.95, 6);
+  else if (S.lastCpu && ST.showLast && g.phase === 'preroll') s += arrowsSVG(S.lastCpu.P, 1, S.lastCpu.steps, '#F08C9C', 0.75, 4);
+  if (S.sel != null && !S.preview) {
+    const P = g.P, n = cnt(P, 0, S.sel);
+    if (n) { const [x, y] = slotXY(0, S.sel, n - 1, n); if (!(S.drag && S.drag.moved)) s += `<circle cx="${x}" cy="${y}" r="${G.r + 3.5}" fill="none" stroke="${C.saffron}" stroke-width="4.5"/>`; }
+    if (S.dests) for (const to of S.dests.keys()) if (to > 0) {
+      const m = cnt(P, 0, to); const [x, y] = slotXY(0, to, m, m + 1);
+      s += `<circle cx="${x}" cy="${y}" r="9" fill="${C.saffron}" stroke="#2A1C14" stroke-opacity=".5" stroke-width="1.2"/>`;
+    }
+  }
+  if (S.sel == null && S.hv && !S.preview && !S.drag) {
+    const P = g.P, n = cnt(P, 0, S.hv.src);
+    if (n) { const [x, y] = slotXY(0, S.hv.src, n - 1, n); s += `<circle cx="${x}" cy="${y}" r="${G.r + 3.5}" fill="none" stroke="${C.saffron}" stroke-width="4.5"/>`; }
+    for (const to of S.hv.dests.keys()) if (to > 0) {
+      const m = cnt(P, 0, to); const [x, y] = slotXY(0, to, m, m + 1);
+      s += `<circle cx="${x}" cy="${y}" r="${to === S.hv.click ? 11 : 9}" fill="${C.saffron}" stroke="#2A1C14" stroke-opacity=".5" stroke-width="1.2"/>`;
+    }
+  }
+  if (S.ghost) s += checkerSVG(0, S.ghost[0], S.ghost[1], '', ' opacity=".92"');
+  $('fx').innerHTML = s;
+  if (S.moving) $('fx').appendChild(S.moving);
+}
+
+/* ---------- animation ---------- */
+function moveDur() { if (reduceMotion || ST.speed === 'off') return 0; return ST.speed === 'fast' ? 150 : 300; }
+function makeMover(side, x, y) {
+  const wrap = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  wrap.innerHTML = checkerSVG(side, 0, 0, '');
+  wrap.setAttribute('transform', `translate(${x},${y})`);
+  return wrap;
+}
+function tween(el, x0, y0, x1, y1, dur) { return hold(tween0(el, x0, y0, x1, y1, dur)); }
+function tween0(el, x0, y0, x1, y1, dur) {
+  return new Promise(res => {
+    const t0 = performance.now(), dist = Math.hypot(x1 - x0, y1 - y0), lift = Math.min(40, dist * 0.12);
+    function f(t) {
+      const k = Math.min(1, (t - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      const x = x0 + (x1 - x0) * e, y = y0 + (y1 - y0) * e - Math.sin(Math.PI * e) * lift;
+      el.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)})`);
+      if (k < 1) requestAnimationFrame(f); else res();
+    }
+    requestAnimationFrame(f);
+  });
+}
+async function animStep(side, from, die, instant) {
+  const g = S.g, P0 = g.P;
+  const Ps = side === 0 ? P0 : E.swap(P0); const r = E.step(Ps, from, die);
+  if (!r) throw new Error('illegal step');
+  const P1 = side === 0 ? r.P : E.swap(r.P);
+  const dur = instant ? 0 : moveDur();
+  if (dur > 0) {
+    const n0 = cnt(P0, side, from); const [x0, y0] = slotXY(side, from, n0 - 1, n0);
+    const n1 = cnt(P1, side, r.to); const [x1, y1] = slotXY(side, r.to, n1 - 1, n1);
+    g.P = P1; S.hidden = [{ side, own: r.to }];
+    if (r.hit) { S.hidden.push({ side: 1 - side, own: 25 }); S.extra = [{ side: 1 - side, x: x1, y: y1 }]; }
+    S.moving = makeMover(side, x0, y0); render();
+    await tween(S.moving, x0, y0, x1, y1, dur);
+    if (r.hit) {
+      const o = 1 - side, nb = cnt(P1, o, 25); const [bx, by] = slotXY(o, 25, nb - 1, nb);
+      S.extra = []; S.hidden = [{ side: o, own: 25 }]; S.moving = makeMover(o, x1, y1); render();
+      await tween(S.moving, x1, y1, bx, by, dur * 0.8);
+    }
+    S.moving = null; S.hidden = []; S.extra = [];
+  } else g.P = P1;
+  markDie(die);
+  render();
+  return r;
+}
+function markDie(v) { const d = S.g.dice; if (!d) return; for (let i = 0; i < d.vals.length; i++) if (d.vals[i] === v && !d.used[i]) { d.used[i] = true; return; } }
+async function rollAnim(side, a, b) {
+  const g = S.g; const vals = a === b ? [a, a, a, a] : [a, b];
+  if (moveDur() > 0) {
+    for (let k = 0; k < 6; k++) { g.dice = { side, vals: [rollDie(), rollDie()], used: [false, false] }; render(); await sleep(55); }
+  }
+  g.dice = { side, vals, used: vals.map(() => false) }; render();
+}
+
+/* ---------- match / game control ---------- */
+function away(side) { return S.match.length - S.match.score[side]; }
+function ctxFor(side) { const g = S.g; return { myAway: away(side), oppAway: away(1 - side), cube: g.cube, pc: S.match.crawfordDone, centered: g.owner === -1, race: g.P ? E.raceKind(g.P) : null }; }
+function canDouble(side) {
+  const g = S.g; if (!g || g.crawford || S.match.over) return false;
+  if (!(g.owner === -1 || g.owner === side)) return false;
+  return g.cube < away(side) && g.cube < 64;
+}
+function abortFlows() {
+  EPOCH++;
+  dlgOpen = false; dlgResolve = null;
+  const d = $('dialog'); d.onclick = null; d.hidden = true;
+  $('overlay').hidden = true; $('banner').hidden = true; $('controls').hidden = false; $('boardModal').hidden = true; $('boardModal').classList.remove('peek');
+  if (S.practice) { S.practice = null; updatePracticeBtn(); }
+  Object.assign(S, { preview: null, busy: false, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
+  statusLock = 0; $('board').style.cursor = '';
+}
+function newMatch() {
+  abortFlows();
+  S.match = { length: ST.matchLength, score: [0, 0], crawfordDone: false, over: false, game: 0 };
+  S.stats = newStats(); updateStats();
+  $('log').innerHTML = ''; $('hintSec').hidden = true;
+  coach('', '', `<p class="intro">I check every move and cube decision you make. When you blunder, I stop the game and show you what went wrong and why.</p>`);
+  startGame();
+}
+function startGame() {
+  const m = S.match; m.game++; S.gstats = newStats();
+  const aH = away(0), aC = away(1);
+  const crawford = !m.crawfordDone && (aH === 1 || aC === 1) && !(aH === 1 && aC === 1);
+  if (crawford) m.crawfordDone = true;
+  S.g = { P: E.startPos(), cube: 1, owner: -1, turn: -1, phase: 'opening', dice: null, crawford, opening: null };
+  S.ts = null; S.lastCpu = null; S.sel = null; S.dests = null; S.preview = null; S.rating = null; coachReset();
+  logSep(`Game ${m.game}. Score ${m.score[0]}–${m.score[1]}${crawford ? ', Crawford game (no doubling)' : ''}`);
+  updateScore(); render(); updateUI();
+}
+/* ---------- full screen ---------- */
+const FS_ON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+const FS_OFF = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+function updateFullBtn() {
+  const on = !!fsElement();
+  for (const id of ['btnFull', 'btnFull2']) { const b = $(id); if (!b) continue; b.innerHTML = on ? FS_OFF : FS_ON; b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen'); b.title = on ? 'Exit full screen (F)' : 'Full screen (F)'; }
+}
+async function toggleFull() {
+  const d = document.documentElement;
+  try {
+    if (fsElement()) { if (document.exitFullscreen) await document.exitFullscreen(); else if (document.webkitExitFullscreen) document.webkitExitFullscreen(); return; }
+    const enabled = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
+    if (!enabled || !(d.requestFullscreen || d.webkitRequestFullscreen)) throw new Error('unsupported');
+    if (d.requestFullscreen) await d.requestFullscreen({ navigationUI: 'hide' }); else d.webkitRequestFullscreen();
+  } catch (e) {
+    toast(/iPhone|iPod/.test(navigator.userAgent) ? 'iPhone Safari only allows full screen for videos. Turn the phone sideways for the largest board.' : 'This browser or page doesn’t allow full screen here.');
+  }
+  setTimeout(updateFullBtn, 300);
+}
+function updateScore() {
+  $('scH').textContent = S.match.score[0]; $('scC').textContent = S.match.score[1];
+  $('mLen').textContent = S.match.length; $('crTag').hidden = !(S.g && S.g.crawford);
+  $('rsH').textContent = S.match.score[0]; $('rsC').textContent = S.match.score[1]; $('rsL').textContent = S.match.length; $('rsCr').hidden = !(S.g && S.g.crawford);
+}
+/* ---------- phone landscape: full-height board, slim rail, swipe-in drawer ---------- */
+const LAND = window.matchMedia ? matchMedia('(orientation: landscape) and (max-height: 520px)') : { matches: false };
+let landMode = false;
+function applyLayoutMode() {
+  const on = LAND.matches; if (on === landMode) return; landMode = on;
+  const tools = document.querySelector('.tools'), coachEl = document.querySelector('aside.coach'), body = $('drawerBody');
+  if (on) { body.appendChild(tools); body.appendChild(coachEl); }
+  else { document.querySelector('header.top').appendChild(tools); document.querySelector('main.layout').appendChild(coachEl); closeDrawer(); }
+  $('drawer').classList.toggle('on', on); $('railTop').hidden = !on; $('btnDrawer').hidden = !on;
+  if (S.g) { render(); updateUI(); }
+}
+function openDrawer() {
+  if (!landMode) return;
+  const d = $('drawer'); d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); $('scrim').hidden = false;
+  $('btnDrawer').setAttribute('aria-expanded', 'true'); $('cdot').hidden = true;
+}
+function closeDrawer() {
+  const d = $('drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); $('scrim').hidden = true;
+  $('btnDrawer').setAttribute('aria-expanded', 'false');
+}
+function markCoachNew(level) {
+  const c = $('cdot'); if (!c || !landMode || $('drawer').classList.contains('open')) return;
+  c.className = 'cdot ' + (level || ''); c.hidden = false;
+}
+function initDrawer() {
+  $('btnDrawer').onclick = () => ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer());
+  $('btnDrawerClose').onclick = closeDrawer; $('scrim').onclick = closeDrawer;
+  $('drawer').addEventListener('click', e => { if (e.target.closest && e.target.closest('#btnNew, #btnPractice, #btnResign, #btnSet')) closeDrawer(); });
+  let sx = 0, sy = 0, from = '';
+  document.addEventListener('touchstart', e => {
+    if (!landMode || e.touches.length !== 1) { from = ''; return; }
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
+    const open = $('drawer').classList.contains('open');
+    from = open && $('drawer').contains(e.target) ? 'drawer' : (!open && sx > innerWidth - 28 ? 'edge' : '');
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!from) return; const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { if (from === 'edge' && dx < 0) openDrawer(); if (from === 'drawer' && dx > 0) closeDrawer(); }
+    from = '';
+  }, { passive: true });
+  if (LAND.addEventListener) LAND.addEventListener('change', applyLayoutMode); else if (LAND.addListener) LAND.addListener(applyLayoutMode);
+  applyLayoutMode();
+}
+let statusLock = 0, statusT = 0;
+function status(html, lockMs) {
+  $('status').innerHTML = html; clearTimeout(statusT);
+  if (lockMs) { statusLock = Date.now() + lockMs; statusT = setTimeout(updateUI, lockMs + 40); } else statusLock = 0;
+}
+function diceText(d) { return `${d[0]}-${d[1]}`; }
+function updateUI() {
+  const g = S.g; if (!g) return;
+  const ph = g.phase, ts = S.ts;
+  const show = (id, v) => { $(id).hidden = !v; };
+  show('btnRoll', ph === 'opening' || ph === 'preroll');
+  $('btnRoll').textContent = ph === 'opening' ? 'Roll for first move' : 'Roll';
+  show('btnDouble', ph === 'preroll' && !g.crawford && (g.owner === -1 || g.owner === 0));
+  $('btnDouble').disabled = !canDouble(0) || S.busy;
+  $('btnDouble').title = canDouble(0) ? `Offer to double the stakes to ${g.cube * 2}` : (g.cube >= away(0) ? 'Winning this game already wins you the match, so doubling can’t help.' : '');
+  show('btnUndo', ph === 'move'); $('btnUndo').disabled = !(ts && ts.hist.length) || S.busy;
+  show('btnHint', ph === 'move' && !S.practice); $('btnHint').disabled = S.busy;
+  const complete = ts && ts.played.length === ts.maxUsed;
+  show('btnDone', ph === 'move' && (!ST.autoDone || complete)); $('btnDone').disabled = !complete || S.busy;
+  $('btnRoll').disabled = S.busy;
+  if (Date.now() < statusLock) return;
+  if (ph === 'opening') status('Roll to see who goes first.');
+  else if (ph === 'preroll') status(canDouble(0) ? 'Your turn. Roll the dice, or offer a double first.' : 'Your turn. Roll the dice.');
+  else if (ph === 'move' && ts) {
+    const left = ts.maxUsed - ts.played.length;
+    if (!left) status(`Move complete. Press <b>Done</b>, or <b>Undo</b> to change it.`);
+    else status(`You rolled <b>${diceText(ts.dice)}</b>. Click a checker to move it by the higher die, or drag it to a highlighted point.`);
+  }
+}
+
+/* ---------- human turn ---------- */
+function beginHumanTurn() {
+  const g = S.g; g.turn = 0; g.phase = 'preroll'; S.ts = null; S.busy = false;
+  render(); updateUI();
+}
+async function onRoll() {
+  const g = S.g; if (!g || S.busy || S.preview) return;
+  if (g.phase === 'opening') return openingRoll();
+  if (g.phase !== 'preroll') return;
+  S.busy = true; updateUI();
+  if (canDouble(0)) {
+    const r = await coachNoDouble();
+    if (r === 'double') { S.busy = false; updateUI(); return onDouble(); }
+  }
+  S.lastCpu = null;
+  const a = rollDie(), b = rollDie();
+  await rollAnim(0, a, b);
+  log(0, [a, b], '');
+  S.busy = false;
+  startHumanMove([a, b]);
+}
+async function openingRoll() {
+  const g = S.g; S.busy = true; updateUI();
+  let h, c;
+  for (;;) {
+    h = rollDie(); c = rollDie();
+    if (moveDur() > 0) for (let k = 0; k < 6; k++) { g.opening = { h: rollDie(), c: rollDie() }; render(); await sleep(55); }
+    g.opening = { h, c }; render();
+    if (h !== c) break;
+    status(`You both rolled ${h}. Rolling again…`, 1100); await sleep(1100);
+  }
+  await sleep(500);
+  g.opening = null;
+  if (h > c) {
+    status(`You rolled ${h}, Bert ${c}. You go first with <b>${h}-${c}</b>.`, 2200);
+    g.dice = { side: 0, vals: [h, c], used: [false, false] };
+    log(0, [h, c], '');
+    S.busy = false; startHumanMove([h, c]);
+  } else {
+    status(`Bert rolled ${c}, you ${h}. Bert goes first.`, 1800);
+    g.dice = { side: 1, vals: [c, h], used: [false, false] }; render();
+    await sleep(500);
+    await cpuPlay([c, h]);
+  }
+}
+function startHumanMove(dice) {
+  const g = S.g; g.turn = 0; g.phase = 'move';
+  const list = E.genMoves(g.P, dice[0], dice[1], true);
+  S.ts = { start: g.P.slice(), dice, rem: dice[0] === dice[1] ? [dice[0], dice[0], dice[0], dice[0]] : [dice[0], dice[1]],
+    maxUsed: list.maxUsed, finals: new Set(list.map(c => c.key)), cands: list, played: [], hist: [], memo: new Map() };
+  S.sel = null; S.dests = null; $('hintSec').hidden = true;
+  render(); updateUI();
+  if (list.maxUsed === 0) {
+    status(`You rolled <b>${diceText(dice)}</b> but no checker can move.`, 1600);
+    S.busy = true; updateUI();
+    setLogText(lastHumanLi, 'cannot move'); coachReset();
+    const ep = EPOCH;
+    setTimeout(() => { if (ep !== EPOCH) return; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn(); }, 1600);
+    return;
+  }
+  if (list.length === 1 && ST.autoForced) {
+    S.busy = true; updateUI();
+    status(`Only one way to play <b>${diceText(dice)}</b>: ${E.fmtMove(list[0].steps)}.`, 1800); coachReset();
+    (async () => {
+      await sleep(500);
+      for (const st of list[0].steps) { await animStep(0, st[0], st[3]); S.ts.played.push(st); }
+      S.busy = false; finishHumanMove(true);
+    })();
+    return;
+  }
+  if (g.P[25] > 0) selectSrc(25, true);
+}
+function removeOne(arr, v) { const i = arr.indexOf(v); const a = arr.slice(); a.splice(i, 1); return a; }
+function canReach(Q, rem, need) {
+  const ts = S.ts;
+  if (need === 0) return ts.finals.has(E.key(Q));
+  const mk = E.key(Q) + '|' + rem.join('') + '|' + need;
+  const c = ts.memo.get(mk); if (c !== undefined) return c;
+  let ok = false; const tried = new Set();
+  for (const d of rem) {
+    if (tried.has(d)) continue; tried.add(d);
+    const rem2 = removeOne(rem, d);
+    for (let s = 25; s >= 1 && !ok; s--) { const r = E.step(Q, s, d); if (r && canReach(r.P, rem2, need - 1)) ok = true; }
+    if (ok) break;
+  }
+  ts.memo.set(mk, ok); return ok;
+}
+function destinations(src) {
+  const ts = S.ts, res = new Map(), need0 = ts.maxUsed - ts.played.length;
+  const cost = st => { let h = 0, d = 0; st.forEach((s, i) => { if (s[2] && i < st.length - 1) h++; d += s[3]; }); return h * 100 + st.length * 10 + d * 0.01; };
+  function dfs(Q, rem, cur, steps, need) {
+    const tried = new Set();
+    for (const d of rem) {
+      if (tried.has(d)) continue; tried.add(d);
+      const r = E.step(Q, cur, d); if (!r) continue;
+      const rem2 = removeOne(rem, d);
+      if (!canReach(r.P, rem2, need - 1)) continue;
+      const st = steps.concat([[cur, r.to, r.hit, d]]);
+      const prev = res.get(r.to);
+      if (!prev || cost(st) < cost(prev)) res.set(r.to, st);
+      if (r.to > 0 && need - 1 > 0) dfs(r.P, rem2, r.to, st, need - 1);
+    }
+  }
+  if (need0 > 0) dfs(S.g.P, ts.rem, src, [], need0);
+  return res;
+}
+function selectSrc(src, quiet) {
+  const d = destinations(src);
+  if (!d.size) { if (!quiet) toast('That checker has no legal move.'); clearSel(); return false; }
+  S.sel = src; S.dests = d; render(); updateUI(); return true;
+}
+function clearSel() { S.sel = null; S.dests = null; S.hover = null; render(); updateUI(); }
+async function doHumanPath(path, instant) {
+  const ts = S.ts, g = S.g;
+  S.busy = true; S.sel = null; S.dests = null; S.hover = null; S.hv = null; $('board').style.cursor = '';
+  ts.hist.push({ P: g.P.slice(), rem: ts.rem.slice(), played: ts.played.length, used: g.dice ? g.dice.used.slice() : null });
+  for (const st of path) {
+    await animStep(0, st[0], st[3], instant);
+    ts.rem = removeOne(ts.rem, st[3]); ts.played.push(st);
+  }
+  S.busy = false;
+  if (ts.played.length === ts.maxUsed) {
+    if (g.dice) g.dice.used = g.dice.used.map(() => true);
+    render();
+    if (ST.autoDone) return finishHumanMove(false);
+  } else if (g.P[25] > 0) selectSrc(25, true);
+  updateUI();
+}
+function onUndo() {
+  const ts = S.ts; if (!ts || !ts.hist.length || S.busy) return;
+  const h = ts.hist.pop(); S.g.P = h.P; ts.rem = h.rem; ts.played.length = h.played; if (h.used) S.g.dice.used = h.used;
+  S.sel = null; S.dests = null; render(); updateUI();
+  if (S.g.P[25] > 0) selectSrc(25, true);
+}
+async function finishHumanMove(forced) {
+  if (S.practice) return practiceCheckMove();
+  const g = S.g, ts = S.ts; if (!ts) return;
+  S.busy = true; S.sel = null; S.dests = null; g.phase = 'review'; updateUI();
+  const userKey = E.key(g.P);
+  setLogText(lastHumanLi, E.fmtMove(ts.played));
+  if (g.P[0] === 15) { S.busy = false; return bearoffWin(0); }
+  if (forced || ts.cands.length <= 1) { coachReset(); S.rating = null; updateRating(); }
+  if (!forced && ts.cands.length > 1) {
+    status('Checking your move…'); await nextFrame();
+    const an = await Calc.call('analyzePlay', [ts.start, ts.dice[0], ts.dice[1], ctxFor(0), userKey]);
+    if (an && !an.forced && an.user) {
+      let res = judgePlay(an, ts);
+      if (res && res.promise) res = await res.promise;
+      if (res === 'back') { S.busy = false; return takeBack(); }
+    }
+  }
+  S.busy = false;
+  g.phase = 'cpu'; S.ts = null;
+  cpuTurn();
+}
+function takeBack() {
+  const ts = S.ts, g = S.g;
+  g.P = ts.start.slice(); ts.rem = ts.dice[0] === ts.dice[1] ? [ts.dice[0], ts.dice[0], ts.dice[0], ts.dice[0]] : [ts.dice[0], ts.dice[1]];
+  ts.played = []; ts.hist = []; g.dice.used = g.dice.used.map(() => false);
+  g.phase = 'move'; S.preview = null; $('banner').hidden = true; $('controls').hidden = false;
+  if (S.lastJudge) { removeStat(S.lastJudge.loss, S.lastJudge.sev); S.lastJudge = null; }
+  S.rating = null; S.streak = S.streakPrev || 0;
+  setLogText(lastHumanLi, '', null);
+  status(`Try again: find a stronger way to play <b>${diceText(ts.dice)}</b>.`, 4000);
+  render(); updateUI();
+  if (g.P[25] > 0) selectSrc(25, true);
+}
+
+/* ---------- coach: checker play ---------- */
+function severity(loss) { return loss < 0.005 ? 'best' : loss < 0.04 ? 'good' : loss < 0.08 ? 'inaccuracy' : 'blunder'; }
+function addStat(loss, sev) {
+  for (const st of [S.stats, S.gstats || (S.gstats = newStats()), LSTATS.total, todayStats()]) bumpStats(st, loss, sev, 1);
+  saveLStats(); updateStats();
+}
+function removeStat(loss, sev) {
+  for (const st of [S.stats, S.gstats || (S.gstats = newStats()), LSTATS.total, todayStats()]) bumpStats(st, loss, sev, -1);
+  saveLStats(); updateStats();
+}
+async function openErrorRates() {
+  if (dlgOpen || cfOpen) { toast('Close the open panel first.'); return; }
+  for (;;) {
+    const rows = [['game', 'This game', S.gstats || newStats()], ['match', 'This match', S.stats], ['week', 'Last 7 days', weekStats()], ['total', 'All time', LSTATS.total]];
+    const html = '<p>Average equity you give up per decision, times 500. Lower is better.</p>' +
+      '<table class="ertable"><thead><tr><th></th><th class="hide-s">Decisions</th><th class="hide-s">Inaccuracies</th><th>Blunders</th><th>Error rate</th><th></th></tr></thead><tbody>' +
+      rows.map(([k, l, st]) => `<tr><th scope="row">${l}</th><td class="hide-s">${st.dec}</td><td class="hide-s">${st.inacc}</td><td>${st.blund}</td><td class="er">${prText(st)}</td><td><button type="button" class="linkbtn" data-value="reset:${k}"${st.dec ? '' : ' disabled'}>Reset</button></td></tr>`).join('') +
+      '</tbody></table><p class="nums">As a guide: under 5 is expert, under 8 advanced, under 12 solid club level, under 18 casual.</p>';
+    const v = await dialog({ title: 'Your error rate', html, buttons: [{ label: 'Close', value: null, primary: true, esc: true }] });
+    if (!v || !String(v).startsWith('reset:')) return;
+    const k = String(v).slice(6);
+    const what = { game: 'this game', match: 'this match', week: 'the last 7 days', total: 'all time' }[k];
+    const extra = k === 'total' ? ' This also clears the last 7 days.' : k === 'week' ? ' Your all-time figures are kept.' : k === 'match' ? ' The current game’s figures are kept.' : '';
+    if (await confirmBox(`Reset the error rate for ${what}?`, `Decisions, inaccuracies and blunders for ${what} go back to zero.${extra} This can’t be undone.`, 'Reset', 'Cancel')) {
+      if (k === 'game') S.gstats = newStats();
+      else if (k === 'match') S.stats = newStats();
+      else if (k === 'week') { const cut = dayKey(Date.now() - 6 * 864e5); for (const d of Object.keys(LSTATS.days)) if (d >= cut) delete LSTATS.days[d]; saveLStats(); }
+      else { LSTATS = { total: newStats(), days: {} }; saveLStats(); }
+      updateStats();
+    }
+  }
+}
+function updateStats() {
+  const st = S.stats; $('stDec').textContent = st.dec; $('stInc').textContent = st.inacc; $('stBlu').textContent = st.blund;
+  $('stPR').textContent = prText(st);
+}
+const COACH_INTRO = '<p class="intro">I check every move and cube decision you make. When you blunder, I stop the game and show you what went wrong and why.</p>';
+function coachReset() { $('coachBody').innerHTML = COACH_INTRO; $('hintSec').hidden = true; }
+function coach(level, title, html) {
+  $('coachBody').innerHTML = level ? `<div class="fb ${level}"><h3>${esc(title)}</h3>${html}</div>` : html;
+  if (level) markCoachNew(level);
+}
+function probsLine(pr) { return `${pct(pr[0])} to win the game, ${pct(pr[1])} gammon wins, ${pct(pr[3])} gammon losses`; }
+function gammonSaveUnclear(an, ts) {
+  const b = an.best, p = b.probs2 || b.probs;
+  if (!p || E.contact(b.pos) || ts.start[0] > 0 || away(1) <= S.g.cube) return false;
+  return p[0] < 0.1 && p[3] > 0.03 && p[3] < 0.97;
+}
+function judgeUnclear(an, ts, loss) {
+  const um = E.fmtMove(ts.played), bm = E.fmtMove(an.best.steps), u = an.user;
+  S.lastJudge = null;
+  S.rating = { sev: 'unclear', um, bm, loss, streak: S.streak || 0 }; updateRating();
+  setLogText(lastHumanLi, um, ['≈', '', 'Hard to judge']);
+  coach('unclear', 'Hard to judge', `<p>You played <span class="mv">${esc(um)}</span>. The coach slightly prefers <span class="mv">${esc(bm)}</span>, but you are racing to save a gammon, and the coach can’t judge these positions reliably. In tests even much stronger programs disagree here, so this move isn’t counted in your error rate.</p>` +
+    `<p class="nums">Rule of thumb: bring every checker home as fast as you can, crossing into your home board with as few wasted pips as possible, and keep a checker on a low point ready to bear off.</p><p class="nums">${probsLine(u.probs2)}.</p>`);
+  return 'go';
+}
+function judgePlay(an, ts) {
+  const loss = Math.max(0, an.loss), sev = severity(loss);
+  if (loss >= 0.04 && gammonSaveUnclear(an, ts)) return judgeUnclear(an, ts, loss);
+  addStat(loss, sev); S.lastJudge = { loss, sev };
+  const um = E.fmtMove(ts.played), bm = E.fmtMove(an.best.steps);
+  S.streakPrev = S.streak || 0;
+  S.streak = sev === 'best' ? S.streakPrev + 1 : 0;
+  let record = false;
+  if (S.streak > (LSTATS.bestStreak || 0)) { LSTATS.bestStreak = S.streak; saveLStats(); record = S.streak >= 3; }
+  S.rating = { sev, um, bm, loss, streak: S.streak, record }; updateRating();
+  if (sev === 'inaccuracy' || sev === 'blunder') { const gs = S.gstats || (S.gstats = newStats()); if (!gs.worst || loss > gs.worst.loss) gs.worst = { loss, um, bm }; }
+  const mark = { best: ['✓', 'good', 'Best move'], good: ['✓', 'good', 'Good move'], inaccuracy: ['?', 'warn', 'Inaccuracy'], blunder: ['??', 'bad', 'Blunder'] }[sev];
+  setLogText(lastHumanLi, um, mark);
+  const u = an.user;
+  if (sev === 'best') {
+    coach('best', 'Best move', `<p><span class="mv">${esc(um)}</span> is the strongest play${an.count > 8 ? ` out of ${an.count} options` : ''}.</p><p class="nums">${probsLine(u.probs2)}.</p>`);
+    return 'go';
+  }
+  if (sev === 'good') {
+    coach('good', 'Good move', `<p>You played <span class="mv">${esc(um)}</span>. The engine slightly prefers <span class="mv">${esc(bm)}</span>, but the difference is tiny (${loss.toFixed(3)}).</p><p class="nums">${probsLine(u.probs2)}.</p>`);
+    return 'go';
+  }
+  const reasons = buildExplanation(an, ts);
+  savePosition({ type: 'move', P: ts.start, dice: ts.dice.slice(), your: um, loss, sev, tag: tagFor(reasons) });
+  const dm = (an.best.mwc2 - u.mwc2) * 100;
+  const title = sev === 'blunder' ? 'Blunder' : 'Inaccuracy';
+  coach(sev, title, `<p>You played <span class="mv">${esc(um)}</span>. Stronger is <span class="mv">${esc(bm)}</span>.</p><p>${firstReason(reasons)}</p>` +
+    `<p class="nums">Cost ${loss.toFixed(3)} equity, ${dm.toFixed(1)} points of match winning chances.</p>` +
+    `<p><button class="linkbtn" data-show-best>Show the stronger play</button></p>`);
+  const sb = document.querySelector('[data-show-best]');
+  const startCopy = ts.start.slice(), steps = an.best.steps;
+  if (sb) sb.onclick = () => { if (!S.busy && !S.preview) previewOnly(startCopy, steps, `Stronger play: ${bm}`); };
+  const alert = ST.alerts !== 'off' && (sev === 'blunder' || ST.alerts === 'all');
+  if (!alert) return 'go';
+  return { promise: blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) };
+}
+
+
+/* ---------- practice: replay your own mistakes ---------- */
+const PKEY = 'bgcoach.practice';
+let PR = loadPractice();
+function loadPractice() { try { const v = JSON.parse(localStorage.getItem(PKEY)); if (v && Array.isArray(v.items)) return v; } catch (e) { /* ignore */ } return { v: 1, counter: 0, items: [] }; }
+function savePractice() { try { localStorage.setItem(PKEY, JSON.stringify(PR)); } catch (e) { /* storage full or blocked */ } }
+function snapCtx() { const m = S.match, g = S.g; return { length: m.length, score: m.score.slice(), crawfordDone: m.crawfordDone, crawford: !!g.crawford, cube: g.cube, owner: g.owner }; }
+function savePosition(rec) {
+  if (S.practice || rec.sev !== 'blunder') return;   // only blunders are worth drilling
+  rec.ctx = snapCtx(); rec.P = Array.from(rec.P);
+  const id = [rec.type, rec.role || '', rec.P.join(','), rec.dice ? rec.dice.slice().sort().join('') : '', rec.ctx.score.join('-'), rec.ctx.length, rec.ctx.cube, rec.ctx.owner].join('|');
+  const ex = PR.items.find(it => it.id === id);
+  if (ex) { Object.assign(ex, { your: rec.your, loss: rec.loss, sev: rec.sev, tag: rec.tag, streak: 0, due: PR.counter, at: Date.now() }); ex.wrong++; }
+  else {
+    PR.items.push(Object.assign({ id, at: Date.now(), streak: 0, wrong: 1, right: 0, due: PR.counter }, rec));
+    const same = PR.items.filter(it => it.tag === rec.tag);
+    if (same.length > PER_TYPE) { const drop = same.find(it => it.streak >= 2) || same[0]; PR.items.splice(PR.items.indexOf(drop), 1); }
+  }
+  savePractice(); updatePracticeBtn();
+}
+const PER_TYPE = 15, ROUND = 5;
+(function prune() { const n = PR.items.length; PR.items = PR.items.filter(it => it.sev === 'blunder'); if (PR.items.length !== n) savePractice(); })();
+const TAG_NAMES = { hit: 'Leaving shots Bert hits', double: 'Leaving two blots to be hit', dance: 'Letting Bert in from the bar',
+  point: 'Letting Bert make key points', escape: 'Letting Bert’s back checkers escape', misshit: 'Missing a hit', makept: 'Not making key points',
+  broke: 'Breaking points you had made', prime: 'Not building a prime', race: 'Racing and bearing off', stack: 'Stacking checkers', gammon: 'Gammon risk',
+  positional: 'Positional judgement' };
+function tagFor(x) {
+  if (x.stories.length) return x.stories[0].kind;
+  const r = x.general[0] || '';
+  if (/^The stronger play hits/.test(r)) return 'misshit';
+  if (/prime/.test(r)) return 'prime';
+  if (/^The stronger play makes/.test(r)) return 'makept';
+  if (/breaks your|gives up your anchor/.test(r)) return 'broke';
+  if (/race|bear off/i.test(r)) return 'race';
+  if (/piles|Stacked/.test(r)) return 'stack';
+  if (/gammon/.test(r)) return 'gammon';
+  if (/^Your move leaves|too loose/.test(r)) return 'hit';
+  return 'positional';
+}
+function practiceCounts() { const learned = PR.items.filter(it => it.streak >= 2).length; return { all: PR.items.length, learned, open: PR.items.length - learned }; }
+function typeName(tag) { return TAG_NAMES[tag] || tag; }
+function practiceTypes() {
+  const m = new Map();
+  for (const it of PR.items) { const t = m.get(it.tag) || { tag: it.tag, name: typeName(it.tag), all: 0, open: 0 }; t.all++; if (it.streak < 2) t.open++; m.set(it.tag, t); }
+  return [...m.values()].sort((a, b) => b.open - a.open || b.all - a.all);
+}
+function updatePracticeBtn() {
+  const b = $('btnPractice'); if (!b) return;
+  const n = practiceCounts().open;
+  b.classList.toggle('on', !!S.practice);
+  document.querySelector('.coach').classList.toggle('practicing', !!S.practice);
+  b.innerHTML = S.practice ? 'Stop practice' : 'Practice' + `<span class="pdot"${n ? ' title="You have positions to practise"' : ' style="visibility:hidden"'} aria-hidden="true"></span>`;
+  b.setAttribute('aria-label', S.practice ? 'Stop practice' : n ? 'Practice (positions waiting)' : 'Practice');
+}
+function plural(n, w) { return `${n} ${w}${n === 1 ? '' : 's'}`; }
+/* the type picker; resolves to a tag, '*' for a mix, 'clear', or null */
+async function choosePracticeType(again) {
+  const types = practiceTypes(), pc = practiceCounts();
+  const rows = types.map(t => `<button type="button" class="ptype" data-value="tag:${esc(t.tag)}"><span class="pn">${esc(t.name)}</span><span class="pc">${t.open ? `${t.open} to learn` : 'all learned'}${t.all > t.open ? `, ${t.all - t.open} learned` : ''}</span></button>`).join('');
+  const mix = types.length > 1 ? `<button type="button" class="ptype mix" data-value="tag:*"><span class="pn">A random mix of everything</span><span class="pc">${pc.open} to learn</span></button>` : '';
+  const v = await dialog({ inline: !!again, title: again ? 'Pick what to practise next' : 'Practise your blunders',
+    html: `<p>Pick a kind of mistake and you’ll get up to ${ROUND} of your own positions of that kind, chosen at random. A position counts as learned once you get it right twice in a row.</p><div class="ptypes">${rows}${mix}</div>` +
+      (again ? '' : '<p class="nums">Your current game is paused and comes back exactly as it was when you stop practising. Only blunders are saved here, at most ' + PER_TYPE + ' of each kind.</p>'),
+    buttons: again ? [{ label: 'Back to your game', value: 'stop', primary: true }] : [{ label: 'Cancel', value: null, esc: true }, { label: 'Clear saved positions', value: 'clear' }] });
+  return v;
+}
+function buildRound(tag) {
+  const pool = PR.items.filter(it => tag === '*' || it.tag === tag);
+  const open = pool.filter(it => it.streak < 2), src = (open.length ? open : pool).slice();
+  for (let i = src.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [src[i], src[j]] = [src[j], src[i]]; }
+  return src.slice(0, ROUND);
+}
+async function togglePractice() {
+  if (S.practice) {
+    if (dlgOpen) { toast('Use the buttons below the board to finish this position first.'); return; }
+    return exitPractice();
+  }
+  if (dlgOpen || S.preview || S.busy) { toast('Finish the current action first.'); return; }
+  if (!PR.items.length) {
+    await dialog({ title: 'Nothing to practise yet', html: '<p>Blunders you make in a game, cube decisions included, are saved here automatically. After a game or two, come back and replay them until you find the stronger play.</p>', buttons: [{ label: 'OK', value: 1, primary: true }] });
+    return;
+  }
+  const v = await choosePracticeType(false);
+  if (v === 'clear') {
+    const c = await dialog({ title: 'Clear all saved positions?', html: `<p>This deletes all ${plural(PR.items.length, 'saved position')} and your progress on them. It can’t be undone.</p>`, buttons: [{ label: 'Keep them', value: 0, esc: true }, { label: 'Delete all', value: 1, primary: true }] });
+    if (c) { PR = { v: 1, counter: 0, items: [] }; savePractice(); updatePracticeBtn(); toast('Saved positions cleared.'); }
+    return;
+  }
+  if (!v || !String(v).startsWith('tag:')) return;
+  S.practice = { stash: { match: S.match, g: S.g, ts: S.ts, lastCpu: S.lastCpu, coach: $('coachBody').innerHTML, hint: $('hintSec').hidden }, done: 0, right: 0 };
+  updatePracticeBtn();
+  startRound(String(v).slice(4));
+}
+function startRound(tag) {
+  const p = S.practice;
+  p.tag = tag; p.queue = buildRound(tag); p.idx = 0; p.done = 0; p.right = 0;
+  nextPractice();
+}
+async function roundComplete() {
+  const p = S.practice, t = practiceTypes().find(x => x.tag === p.tag), left = p.tag === '*' ? practiceCounts().open : (t ? t.open : 0);
+  coach('', '', `<div class="fb practice"><h3>Round complete</h3><p>${p.right} of ${p.done} right.</p></div>`);
+  const name = p.tag === '*' ? 'the mix' : typeName(p.tag);
+  const v = await dialog({ inline: true, cls: p.right === p.done ? 'good' : '', title: 'Round complete',
+    html: `<p>You got ${p.right} of ${p.done} right in ${esc(name)}. ${left ? `${plural(left, 'position')} of this kind still to learn.` : 'Everything of this kind is learned.'}</p>`,
+    buttons: [{ label: 'Back to your game', value: 'stop' }, { label: 'Pick another kind', value: 'pick' }].concat(left ? [{ label: 'Another round', value: 'again', primary: true }] : []) });
+  if (v === 'again') return startRound(p.tag);
+  if (v === 'pick') {
+    const w = await choosePracticeType(true);
+    if (w && String(w).startsWith('tag:')) return startRound(String(w).slice(4));
+  }
+  exitPractice();
+}
+function exitPractice() {
+  const st = S.practice.stash; S.practice = null;
+  S.match = st.match; S.g = st.g; S.ts = st.ts; S.lastCpu = st.lastCpu;
+  S.sel = null; S.dests = null; S.preview = null; S.busy = false;
+  $('coachBody').innerHTML = st.coach; $('hintSec').hidden = st.hint;
+  $('dialog').onclick = null;
+  updateScore(); updatePracticeBtn(); render(); updateUI();
+  if (S.g.phase === 'move' && S.ts && S.g.P[25] > 0) selectSrc(25, true);
+  toast('Back to your game.');
+}
+function nextLabel() { const p = S.practice; return p && p.idx >= p.queue.length ? 'Finish round' : 'Next position'; }
+function progressLine() {
+  const p = S.practice;
+  return `This round: ${p.right} of ${p.done} right, position ${Math.min(p.idx, p.queue.length)} of ${p.queue.length}.`;
+}
+function nextPractice() {
+  const p = S.practice;
+  if (p.idx >= p.queue.length) { roundComplete(); return; }
+  const it = p.queue[p.idx++], c = it.ctx;
+  p.item = it; p.attempted = false; p.peeked = false;
+  PR.counter++; savePractice();
+  S.match = { length: c.length, score: c.score.slice(), crawfordDone: c.crawfordDone, over: false, game: 0 };
+  S.g = { P: Int8Array.from(it.P), cube: c.cube, owner: c.owner, turn: 0, phase: 'practice', dice: null, crawford: c.crawford, opening: null };
+  S.ts = null; S.lastCpu = null; S.sel = null; S.dests = null; S.preview = null; S.busy = false;
+  $('hintSec').hidden = true;
+  updateScore();
+  const when = new Date(it.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const ask = it.type === 'move' ? `Find the strongest play for <b>${diceText(it.dice)}</b>.` : it.role === 'double' ? 'You are on roll. Should you double?' : `Bert doubles to ${2 * c.cube}. Take or pass?`;
+  const last = it.type === 'move' ? `Last time you played <span class="mv">${esc(it.your)}</span>.` : `Last time you ${esc(it.your)}.`;
+  coach('', '', `<div class="fb practice"><h3>Practice: ${esc(p.tag === '*' ? 'a random mix' : typeName(p.tag))}</h3><p>${ask}</p><p class="nums">Position ${p.idx} of ${p.queue.length}. Saved ${esc(when)}, with the score at ${c.score[0]}–${c.score[1]} in a match to ${c.length}${c.cube > 1 ? `, cube on ${c.cube}` : ''}.${it.streak === 1 ? ' One more right answer and it counts as learned.' : ''}</p>` +
+    `<p class="nums"><button type="button" class="linkbtn" data-reveal title="If you look, this attempt won’t count toward learning the position">Show my earlier mistake</button><span data-earlier hidden>${last} Peeking means this attempt won’t count toward learning it.</span></p></div>`);
+  const rb = document.querySelector('[data-reveal]');
+  if (rb) rb.onclick = () => { if (S.practice) S.practice.peeked = true; rb.hidden = true; const e = document.querySelector('[data-earlier]'); if (e) e.hidden = false; };
+  if (it.type === 'move') {
+    const d = it.dice;
+    S.g.dice = { side: 0, vals: d[0] === d[1] ? [d[0], d[0], d[0], d[0]] : d.slice(), used: (d[0] === d[1] ? [0, 0, 0, 0] : [0, 0]).map(() => false) };
+    startHumanMove(d.slice());
+    status(`Practice: find the strongest play for <b>${diceText(d)}</b>.`, 5000);
+  } else { render(); updateUI(); practiceCube(it); }
+}
+function recordAttempt(ok) {
+  const p = S.practice, it = p.item; if (p.attempted) return; p.attempted = true;
+  p.done++;
+  if (ok && !p.peeked) { p.right++; it.right++; it.streak++; } else if (!ok) { it.wrong++; it.streak = 0; }
+  it.due = PR.counter + (ok && !p.peeked ? 5 * it.streak : 3);
+  savePractice(); updatePracticeBtn();
+}
+function attemptNote(ok) {
+  const it = S.practice.item;
+  if (!ok) return 'You’ll see this position again soon.';
+  if (S.practice.peeked) return 'Right, but it doesn’t count toward learning this position because you looked at your earlier play. It will come back soon.';
+  return it.streak >= 2 ? 'You’ve now learned this position.' : 'Get it right once more to mark it as learned.';
+}
+function strongerToggle(start, steps) {
+  return { label: 'Show stronger play', action: el => {
+    const showing = S.preview && S.preview.side === 0;
+    $('dialog').querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false'));
+    if (showing) { S.preview = null; el.textContent = 'Show stronger play'; } else { S.preview = { P: start.slice(), steps, side: 0 }; el.textContent = 'Show my play'; }
+    render();
+  } };
+}
+async function practiceCheckMove() {
+  const ts = S.ts, g = S.g; if (!ts) return;
+  S.busy = true; S.sel = null; S.dests = null; g.phase = 'review'; updateUI(); status('Checking your play…');
+  await nextFrame();
+  const an = await Calc.call('analyzePlay', [ts.start, ts.dice[0], ts.dice[1], ctxFor(0), E.key(g.P)]);
+  S.busy = false;
+  if (!S.practice) return;
+  const loss = an && an.user ? Math.max(0, an.loss) : 0, ok = loss < 0.02;
+  recordAttempt(ok);
+  const um = E.fmtMove(ts.played), bm = an.best ? E.fmtMove(an.best.steps) : um;
+  let html, title, cls;
+  if (ok) {
+    title = 'Correct'; cls = 'good';
+    html = `<p>${loss < 0.005 ? `<span class="mv">${esc(um)}</span> is the strongest play.` : `<span class="mv">${esc(um)}</span> is within ${loss.toFixed(3)} of the top choice, <span class="mv">${esc(bm)}</span>, so it counts as correct.`}</p>`;
+  } else {
+    title = loss >= 0.08 ? 'Still a blunder' : 'Not quite'; cls = loss >= 0.08 ? 'blunder' : 'inaccuracy';
+    html = `<p>You played <span class="mv">${esc(um)}</span>. The stronger play is <span class="mv">${esc(bm)}</span>, which is ${loss.toFixed(3)} better.</p>` + explanationHTML(buildExplanation(an, ts), true);
+  }
+  html += `<p class="nums">${attemptNote(ok)} ${progressLine()}</p>`;
+  const buttons = ok ? [{ label: 'Stop practice', value: 'stop' }, { label: nextLabel(), value: 'next', primary: true }]
+    : [strongerToggle(ts.start, an.best.steps), { label: 'Try again', value: 'retry' }, { label: 'Stop practice', value: 'stop' }, { label: nextLabel(), value: 'next', primary: true }];
+  const pv = dialog({ inline: true, cls, title, html, buttons });
+  if (!ok) wireRollChips(an, 'Show stronger play');
+  const v = await pv;
+  $('dialog').onclick = null; S.preview = null; render();
+  if (v === 'stop') return exitPractice();
+  if (v === 'retry') {
+    g.P = ts.start.slice(); ts.rem = ts.dice[0] === ts.dice[1] ? [ts.dice[0], ts.dice[0], ts.dice[0], ts.dice[0]] : [ts.dice[0], ts.dice[1]];
+    ts.played = []; ts.hist = []; g.dice.used = g.dice.used.map(() => false); g.phase = 'move';
+    render(); updateUI(); status('Try again. This attempt won’t change your progress.', 3500);
+    if (g.P[25] > 0) selectSrc(25, true);
+    return;
+  }
+  nextPractice();
+}
+function lvlOf(loss) { return loss >= 0.08 ? 'blunder' : 'inaccuracy'; }
+async function cubeVerdict(role, choice) {
+  const g = S.g, c = g.cube, pl = n => plural(n, 'point');
+  if (role === 'double') {
+    const ctx = ctxFor(0), pr = await Calc.call('evalBeforeRoll', [g.P, ctx, 1]), ca = E.cubeAnalysis(pr, ctx);
+    const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp), sl = scoreLine(ctx, 0);
+    if (choice === 'double') {
+      if (ca.action === 'double') return { ok: true, title: 'Right to double', text: ca.reason === 'cash' ? `Bert should pass: he wins only ${cpu} of the time and needs ${tp} to take.` : ca.reason === 'free' ? 'Doubling costs you nothing at this score.' : `You win ${you} of the time, enough to double, and Bert still has a take (he needs ${tp}).` };
+      if (ca.reason === 'toogood') { const loss = Math.max(0, (ca.ND - ca.DP) * ca.scale); return { ok: loss < 0.03, level: lvlOf(loss), title: 'Too good to double', text: `You win a gammon ${pct(ca.gD)} of the time. Playing on is worth more than cashing ${pl(c)} now. ${sl}` }; }
+      const loss = Math.max(0.01, 0.5 * cubeLoss(ca.pT - (ca.tp + ca.gap), ca));
+      return { ok: loss < 0.04, level: lvlOf(loss), title: loss < 0.04 ? 'A little early, but acceptable' : 'Too early to double', text: `You win ${you} of the time. Bert has an easy take (he has ${cpu}, needs only ${tp}) and would then own the cube. ${sl}` };
+    }
+    if (ca.action !== 'double') return { ok: true, title: ca.reason === 'toogood' ? 'Right to play on' : 'Right not to double', text: ca.reason === 'toogood' ? `You are too good to double: you win a gammon ${pct(ca.gD)} of the time, which is worth more than cashing now.` : ca.reason === 'dead' ? 'Winning this game already wins you the match, so doubling can’t help.' : `You win ${you} of the time. That isn’t enough to double yet, and Bert would have an easy take (he needs ${tp}).` };
+    if (ca.reason === 'cash') { const loss = 0.5 * cubeLoss(ca.tp - ca.pT, ca); return { ok: loss < 0.04, level: lvlOf(loss), title: 'You should double', text: `Bert has only ${cpu} and needs ${tp} to take, so he should pass. Rolling instead risks losing your market. ${sl}` }; }
+    if (ca.reason === 'free') return { ok: false, level: 'inaccuracy', title: 'You should double', text: 'Doubling costs you nothing at this score: Bert needs so few points that a bigger cube can’t hurt you.' };
+    const inside = ca.tp + ca.gap - ca.pT;
+    return { ok: inside < 0.03, level: 'inaccuracy', title: inside < 0.03 ? 'Close decision' : 'A good moment to double', text: `You win ${you} of the time and Bert still has a take (he has ${cpu}, needs ${tp}). ${inside < 0.03 ? 'Rolling is fine here; doubling would also be reasonable.' : 'Doubling now makes it play on for higher stakes while you are the favourite.'} ${sl}` };
+  }
+  const ctxD = ctxFor(1), pr = await Calc.call('evalBeforeRoll', [E.swap(g.P), ctxD, 1]), ca = E.cubeAnalysis(pr, ctxD);
+  const m = ca.takeMargin, loss = cubeLoss(m, ca), you = pct(ca.pT), tp = pct(ca.tp), sl = scoreLine(ctxFor(0), 0);
+  if (choice === 'take') return m >= 0 || loss < 0.03 ? { ok: true, title: m >= 0 ? 'Right to take' : 'A close take', text: `You win ${you} of the time and need ${tp} to take at this score.` }
+    : { ok: false, level: lvlOf(loss), title: 'This is a pass', text: `You win only ${you} of the time, but a take needs ${tp}. Passing loses ${pl(c)}; taking risks ${2 * c} or more. ${sl}` };
+  return m <= 0 || loss < 0.03 ? { ok: true, title: m <= 0 ? 'Right to pass' : 'A close pass', text: `You win only ${you} of the time and would need ${tp} to take.` }
+    : { ok: false, level: lvlOf(loss), title: 'This is a take', text: `You win ${you} of the time and need only ${tp} to take. Passing gives away ${pl(c)} for certain; taking keeps you in the game and you would own the cube. ${sl}` };
+}
+async function practiceCube(it) {
+  const g = S.g, c = g.cube, sl = scoreLine(ctxFor(0), 0);
+  const choice = it.role === 'double'
+    ? await dialog({ inline: true, title: 'Double or roll?', html: `<p>You are on roll${g.owner === 0 ? ' and own the cube' : ''}. ${sl} Do you offer a double to ${2 * c}?</p>`, buttons: [{ label: 'Stop practice', value: 'stop' }, { label: 'No double, roll', value: 'roll' }, { label: 'Double', value: 'double', primary: true }], noEsc: true })
+    : await dialog({ inline: true, title: `Bert doubles to ${2 * c}`, html: `<p>${sl} If you pass, you lose ${plural(c, 'point')}. If you take, the game is worth ${2 * c} and you own the cube.</p>`, buttons: [{ label: 'Stop practice', value: 'stop' }, { label: 'Pass', value: 'pass' }, { label: 'Take', value: 'take', primary: true }], noEsc: true });
+  if (choice === 'stop') return exitPractice();
+  S.busy = true; status('Checking your decision…'); await nextFrame();
+  const vd = await cubeVerdict(it.role, choice);
+  S.busy = false;
+  if (!S.practice) return;
+  recordAttempt(vd.ok);
+  const v = await dialog({ inline: true, cls: vd.ok ? 'good' : vd.level, title: vd.ok ? 'Correct' : 'Not quite',
+    html: `<p><strong>${esc(vd.title)}.</strong> ${vd.text}</p><p class="nums">${attemptNote(vd.ok)} ${progressLine()}</p>`,
+    buttons: (vd.ok ? [] : [{ label: 'Try again', value: 'retry' }]).concat([{ label: 'Stop practice', value: 'stop' }, { label: nextLabel(), value: 'next', primary: true }]) });
+  if (v === 'stop') return exitPractice();
+  if (v === 'retry') return practiceCube(it);
+  nextPractice();
+}
+
+/* ---------- roll-by-roll explanations ---------- */
+function rollLabel(r) { return `${r.a}-${r.b}`; }
+function ptWord(p) { return p === 7 ? 'bar point' : p + '-point'; }
+function rollList(st, chip) {
+  const shown = st.rolls.slice(0, 5), more = st.rolls.length - shown.length;
+  const parts = shown.map(r => chip ? `<button type="button" class="rollchip" data-roll="${r.i}" aria-pressed="false" title="Show Bert’s answer to ${rollLabel(r)} after your play">${rollLabel(r)}</button>` : rollLabel(r));
+  const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(', ') + (more ? ', ' : ' and ') + parts[parts.length - 1];
+  return list + (more ? ` and ${more} more` : '') + ` (${st.n} of 36 rolls)`;
+}
+function storyText(st, chip) {
+  const R = rollList(st, chip);
+  let t;
+  if (st.kind === 'hit') {
+    const wh = st.where.length ? ` ${st.whereAll ? 'on' : 'mostly on'} your ${st.where.length === 1 ? st.where[0] + '-point' : st.where[0] + '- and ' + st.where[1] + '-points'}` : '';
+    t = `After your play, Bert hits you with ${R}${wh}. After the stronger play, his best answer to those same rolls doesn’t hit.`;
+    if (st.closeout.length) t += ` With ${st.closeout.map(rollLabel).join(' and ')} he even closes you out.`;
+  } else if (st.kind === 'double') t = `After your play, ${R} let Bert hit two of your checkers. After the stronger play, those rolls hit only one.`;
+  else if (st.kind === 'dance') t = `After the stronger play, ${R} leave Bert stuck on the bar. After your play, he comes in with them.`;
+  else if (st.kind === 'point') t = `After your play, ${R} let Bert make his ${ptWord(st.point)}. After the stronger play, his best answer to those rolls doesn’t.`;
+  else t = `After your play, ${R} let Bert escape a back checker. After the stronger play, his best answer to those rolls doesn’t.`;
+  return t + (st.share >= 0.5 ? ' This is most of the difference between the two plays.' : st.share >= 0.3 ? ' This is a large part of the difference.' : '');
+}
+function buildExplanation(an, ts) {
+  const u = an.user, b = an.best;
+  const reasons = E.explainMove(ts.start, Object.assign({}, u, { probs: u.probs2 }), Object.assign({}, b, { probs: b.probs2 }), ctxFor(0));
+  const rs = E.rollStories(u, b);
+  const hasHit = rs.stories.some(st => st.kind === 'hit' || st.kind === 'double');
+  const general = reasons.filter(r => !(hasHit && /^(Your move leaves|Your hit is too loose|The stronger play accepts more risk)/.test(r)))
+    .filter(r => !/^The difference is positional/.test(r) || !rs.stories.length);
+  return { stories: rs.stories, general: general.slice(0, rs.stories.length ? 2 : 3) };
+}
+function explanationHTML(x, chip) {
+  let h = '';
+  if (x.stories.length) {
+    h += `<h3 class="sub">What Bert can do next</h3><ul class="why">${x.stories.map(st => `<li>${storyText(st, chip)}</li>`).join('')}</ul>`;
+    if (chip) h += `<p class="pvnote" id="pvNote">Click a roll to see Bert’s answer on the board.</p>`;
+  } else h += `<p class="pvnote">The difference doesn’t come from a few specific rolls by Bert; it is about how your position develops over the next turns.</p>`;
+  if (x.general.length) h += `<h3 class="sub">General principles</h3><ul class="why">${x.general.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
+  return h;
+}
+function firstReason(x) { return x.stories.length ? storyText(x.stories[0], false) : (x.general[0] || ''); }
+function wireRollChips(an, toggleBtnLabel) {
+  const d = $('dialog');
+  d.onclick = e => {
+    const el = e.target.closest && e.target.closest('.rollchip'); if (!el) return;
+    const i = +el.dataset.roll, r = an.user.detail[i], on = el.getAttribute('aria-pressed') === 'true';
+    d.querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false'));
+    const tb = d.querySelector('.acts button'); if (tb) tb.textContent = toggleBtnLabel;
+    const note = $('pvNote');
+    if (on) { S.preview = null; if (note) note.textContent = 'Click a roll to see Bert’s answer on the board.'; }
+    else {
+      d.querySelectorAll(`.rollchip[data-roll="${i}"]`).forEach(c => c.setAttribute('aria-pressed', 'true'));
+      S.preview = { P: an.user.pos.slice(), steps: r.steps, side: 1 };
+      if (note) note.textContent = `Board: your play, then Bert’s best answer to ${rollLabel(r)}${r.steps.length ? ': ' + E.fmtMove(r.steps.map(([f, t, h, d]) => [f === 25 ? 25 : 25 - f, t === 0 ? 0 : 25 - t, h, d])) : ', which cannot move'}. Click the roll again to hide it.`;
+    }
+    render();
+  };
+}
+async function blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) {
+  const b = an.best;
+  for (;;) {
+    const html = `<p>You played <span class="mv">${esc(um)}</span>. The stronger play is <span class="mv">${esc(bm)}</span>.</p>` +
+      explanationHTML(reasons, true) +
+      `<div class="cmp"><span></span><span class="h">Your play</span><span class="h">Stronger play</span>` +
+      `<span class="h">Win game</span><span class="v">${pct(u.probs2[0])}</span><span class="v">${pct(b.probs2[0])}</span>` +
+      `<span class="h">Win gammon</span><span class="v">${pct(u.probs2[1])}</span><span class="v">${pct(b.probs2[1])}</span>` +
+      `<span class="h">Lose gammon</span><span class="v">${pct(u.probs2[3])}</span><span class="v">${pct(b.probs2[3])}</span></div>` +
+      `<div class="peekbar"><span id="peekText"></span><button type="button" class="linkbtn" data-unpeek>Back to the explanation</button></div>` +
+      `<p class="nums">This costs ${loss.toFixed(3)} in equity and ${dm.toFixed(1)} points of match winning chances.${away(0) <= S.g.cube ? ' You need only ' + away(0) + ' more point' + (away(0) > 1 ? 's' : '') + ', so winning a gammon adds nothing here.' : ''}</p>`;
+    const clearChips = () => { $('dialog').querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false')); const n = $('pvNote'); if (n) n.textContent = 'Click a roll to see Bert’s answer on the board.'; };
+    const pv = dialog({ board: true, cls: sev, title: sev === 'blunder' ? 'That was a blunder' : 'That was an inaccuracy', html,
+      buttons: [{ label: 'Show stronger play', action: el => { const showingBest = S.preview && S.preview.side === 0; clearChips(); if (showingBest) { S.preview = null; el.textContent = 'Show stronger play'; } else { S.preview = { P: ts.start.slice(), steps: b.steps, side: 0, label: `Showing the stronger play: ${bm}` }; el.textContent = 'Show my play'; } render(); } }, { label: 'Take back', value: 'back' }, { label: 'Continue', value: 'go', primary: true }] });
+    wireRollChips(an, 'Show stronger play');
+    const chipClick = $('dialog').onclick;
+    $('dialog').onclick = e => {
+      if (e.target.closest && e.target.closest('[data-unpeek]')) { S.preview = null; clearChips(); const tb = $('dialog').querySelector('.acts button'); if (tb) tb.textContent = 'Show stronger play'; render(); return; }
+      if (chipClick) chipClick(e);
+    };
+    const v = await pv;
+    $('dialog').onclick = null; S.preview = null; render();
+    if (v === 'show') {
+      const v2 = await previewChoice(ts.start, b.steps, `Stronger play: ${bm}`,
+        [{ label: 'Explain again', value: 'again' }, { label: 'Take back', value: 'back' }, { label: 'Continue', value: 'go', primary: true }]);
+      if (v2 === 'again') continue;
+      return v2;
+    }
+    return v;
+  }
+}
+
+/* preview helpers */
+function previewChoice(P, steps, label, buttons) { return hold(previewChoice0(P, steps, label, buttons)); }
+function previewChoice0(P, steps, label, buttons) {
+  return new Promise(res => {
+    S.preview = { P: P.slice(), steps, side: 0 }; render();
+    const bn = $('banner'); bn.innerHTML = `<p>${esc(label)}</p>`;
+    const done = v => { bn.hidden = true; $('controls').hidden = false; S.preview = null; render(); unread(); res(v); };
+    buttons.forEach(b => {
+      const el = document.createElement('button'); el.className = 'btn' + (b.primary ? ' primary' : ''); el.textContent = b.label;
+      el.onclick = () => done(b.value);
+      bn.appendChild(el);
+    });
+    $('controls').hidden = true; bn.hidden = false;
+    const f = bn.querySelector('.primary') || bn.querySelector('button'); if (f) f.focus({ preventScroll: true });
+  });
+}
+function previewOnly(P, steps, label) { return previewChoice(P, steps, label, [{ label: 'Back to the game', value: 'ok', primary: true }]); }
+
+/* ---------- coach: cube ---------- */
+function scoreLine(ctx, side) {
+  const you = side === 0 ? ctx.myAway : ctx.oppAway, cpu = side === 0 ? ctx.oppAway : ctx.myAway;
+  return `At this score you need ${you} point${you === 1 ? '' : 's'} and Bert needs ${cpu}.`;
+}
+function markOf(level) { return level === 'blunder' ? ['??', 'bad', 'Blunder'] : level === 'inaccuracy' ? ['?', 'warn', 'Inaccuracy'] : null; }
+function levelOf(loss, lo) { return loss >= 0.08 ? 'blunder' : loss >= lo ? 'inaccuracy' : 'good'; }
+function cubeLoss(margin, ca) { return Math.abs(margin) * (ca.WT - ca.LT) * ca.scale; }
+async function cubeFeedback(sev, title, text, buttons) {
+  addStat(sev.loss, sev.level);
+  coach(sev.level, title, `<p>${text}</p>`);
+  const alert = ST.alerts !== 'off' && (sev.level === 'blunder' || (ST.alerts === 'all' && sev.level === 'inaccuracy'));
+  if (!alert) return null;
+  return dialog({ board: true, cls: sev.level, title: sev.level === 'blunder' ? 'Cube blunder' : 'Cube inaccuracy', html: `<p><strong>${esc(title)}.</strong> ${text}</p>`, buttons });
+}
+async function coachNoDouble() {
+  const ctx = ctxFor(0); await nextFrame();
+  const pr = await Calc.call('evalBeforeRoll', [S.g.P, ctx, 1]), ca = E.cubeAnalysis(pr, ctx);
+  if (ca.action !== 'double') return null;
+  const ack = S.g.cube + '/' + S.g.owner;
+  if (S.g.missedAck === ack) return null;
+  let level, loss, text;
+  const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp);
+  if (ca.reason === 'cash') {
+    loss = 0.5 * cubeLoss(ca.tp - ca.pT, ca); level = levelOf(loss, 0.04);
+    text = `You were strong enough to double Bert out. You win ${you} of the time${ctx.myAway > ctx.cube ? ` (gammons ${pct(ca.gD)})` : ''}; Bert has only ${cpu} and needs at least ${tp} to take. Rolling on risks losing your market: one good roll for Bert and your sure point is gone. ${scoreLine(ctx, 0)}`;
+  } else if (ca.reason === 'free') {
+    loss = 0.05; level = 'inaccuracy';
+    text = S.match.crawfordDone && away(1) === 1
+      ? 'After the Crawford game, the player who is behind should double at the first chance. Bert needs only one point, so a bigger cube can’t hurt you, and doubling early stops him from choosing his moment to pass.'
+      : `Doubling costs you nothing here: Bert needs only ${away(1)} point${away(1) === 1 ? '' : 's'}, so losing a doubled game is no worse than losing this one.`;
+  } else {
+    if (ca.tp + ca.gap - ca.pT < 0.03) return null;
+    loss = 0.03; level = 'inaccuracy';
+    text = `This was a good moment to double. You win ${you} of the time and Bert still has a take (he has ${cpu}, needs ${tp}). Doubling now makes it play on for higher stakes while you are the favourite. ${scoreLine(ctx, 0)}`;
+  }
+  if (level === 'good') return null;
+  S.g.missedAck = ack;
+  text += ' If you keep rolling, I won’t flag this again in this game unless the cube changes.';
+  savePosition({ type: 'cube', role: 'double', P: S.g.P, your: 'rolled without doubling', loss, sev: level, tag: 'Missed double' });
+  const li = logLine(0, '', 'rolls, no double', markOf(level));
+  const v = await cubeFeedback({ level, loss }, 'Missed double', text, [{ label: 'Roll anyway', value: 'roll', esc: true }, { label: 'Double now', value: 'double', primary: true }]);
+  if (v === 'double') { removeStat(loss, level); li.remove(); return 'double'; }
+  return null;
+}
+async function onDouble() {
+  const g = S.g; if (!g || !canDouble(0) || S.busy || S.preview || g.phase !== 'preroll') return;
+  S.busy = true; updateUI();
+  const ctx = ctxFor(0); await nextFrame();
+  const pr = await Calc.call('evalBeforeRoll', [g.P, ctx, 1]), ca = E.cubeAnalysis(pr, ctx);
+  let level = 'good', loss = 0, title = 'Good double', text;
+  const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp);
+  if (ca.action === 'double') {
+    text = ca.reason === 'cash' ? `Bert should pass: he wins only ${cpu} of the time and needs ${tp} to take.`
+      : ca.reason === 'free' ? 'Doubling costs you nothing at this score, so turning the cube is right.'
+      : `You win ${you} of the time, which is enough to double, and Bert still has a take (he needs ${tp}).`;
+  } else if (ca.reason === 'toogood') {
+    loss = Math.max(0, (ca.ND - ca.DP) * ca.scale); level = levelOf(loss, 0.03);
+    title = 'Too good to double';
+    text = `You win a gammon ${pct(ca.gD)} of the time. Playing on is worth more than cashing now: if Bert passes you collect only ${g.cube} point${g.cube > 1 ? 's' : ''}. ${scoreLine(ctx, 0)}`;
+  } else {
+    loss = Math.max(0.01, 0.5 * cubeLoss(ca.pT - (ca.tp + ca.gap), ca)); level = levelOf(loss, 0.04);
+    title = 'Double too early';
+    text = `You win ${you} of the time, not enough to double yet. Bert has an easy take (he has ${cpu}, needs only ${tp}) and then owns the cube, so he can redouble if the game turns. ${scoreLine(ctx, 0)}`;
+  }
+  if (level === 'good') { addStat(0, 'good'); coach('good', title, `<p>${text}</p>`); }
+  else {
+    savePosition({ type: 'cube', role: 'double', P: g.P, your: 'doubled', loss, sev: level, tag: title });
+    const v = await cubeFeedback({ level, loss }, title, text, [{ label: 'Take it back', value: 'back' }, { label: 'Double anyway', value: 'go', primary: true }]);
+    if (v === 'back') { removeStat(loss, level); S.busy = false; updateUI(); status('Double withdrawn. Roll when you are ready.', 2500); return; }
+  }
+  const L = E.LEVELS[ST.level];
+  const caC = E.cubeAnalysis(noisy(L.cubeDepth ? pr : E.evalBeforeRoll(g.P, ctx, 0), L.cubeNoise), ctx);
+  logLine(0, '', `double to ${g.cube * 2}`, markOf(level));
+  status('You offer a double…'); await sleep(700);
+  if (caC.shouldTake) {
+    g.cube *= 2; g.owner = 1;
+    logLine(1, '', 'takes');
+    toast(`Bert takes. The cube is on ${g.cube}.`);
+    S.busy = false; render(); updateUI();
+    status(`Bert took. This game is now worth ${g.cube}. Roll the dice.`, 2500);
+  } else {
+    logLine(1, '', 'passes');
+    S.busy = false;
+    endGame(0, g.cube, 'pass');
+  }
+}
+function noisy(o, s) {
+  if (!s) return o;
+  let u = 0, v = 0; while (!u) u = rng(); while (!v) v = rng();
+  const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  const w = Math.min(0.995, Math.max(0.005, o[0] + z * s)), kw = w / Math.max(1e-6, o[0]), kl = (1 - w) / Math.max(1e-6, 1 - o[0]);
+  return Float64Array.of(w, Math.min(w, o[1] * kw), Math.min(w, o[2] * kw), Math.min(1 - w, o[3] * kl), Math.min(1 - w, o[4] * kl));
+}
+async function humanRespondToDouble() {
+  const g = S.g, c = g.cube;
+  const v = await dialog({ inline: true, title: `Bert doubles to ${2 * c}`, html: `<p>If you pass, you give up this game and Bert scores ${c} point${c > 1 ? 's' : ''}. If you take, play continues for ${2 * c} points and you own the cube, so only you can double next.</p><p class="nums">${scoreLine(ctxFor(0), 0)}</p>`,
+    buttons: [{ label: 'Pass', value: 'pass' }, { label: 'Take', value: 'take', primary: true }], noEsc: true });
+  const ctxD = ctxFor(1); await nextFrame();
+  const pr = await Calc.call('evalBeforeRoll', [E.swap(g.P), ctxD, 1]), ca = E.cubeAnalysis(pr, ctxD);
+  const m = ca.takeMargin, loss = cubeLoss(m, ca), you = pct(ca.pT), tp = pct(ca.tp);
+  let level = 'good', title, text;
+  if (v === 'take') {
+    if (m >= 0) { title = 'Good take'; text = `You win ${you} of the time and need only ${tp} to take at this score.`; }
+    else {
+      level = levelOf(loss, 0.03); title = level === 'good' ? 'Close take' : 'Wrong take';
+      const gRate = ca.gTt / Math.max(1e-6, 1 - ca.pT);
+      text = `You took with ${you} winning chances, but at this score a take needs at least ${tp}.${gRate > 0.2 && away(1) > 2 * c ? ` Bert also wins a gammon ${pct(ca.gTt)} of the time, which would now cost you ${4 * c} points.` : ''} Passing loses ${c} point${c > 1 ? 's' : ''}; taking risks ${2 * c} or more. ${scoreLine(ctxFor(0), 0)}`;
+    }
+  } else if (m <= 0) { title = 'Good pass'; text = `You win only ${you} of the time and would need ${tp} to take.`; }
+  else {
+    level = levelOf(loss, 0.03); title = level === 'good' ? 'Close pass' : 'Wrong pass';
+    text = `You passed with ${you} winning chances, but at this score you need only ${tp} to take. Passing gives away ${c} point${c > 1 ? 's' : ''} for certain; taking keeps you in a game you win often enough, and you would own the cube. ${scoreLine(ctxFor(0), 0)}`;
+  }
+  if (level === 'good') { addStat(0, 'good'); coach('good', title, `<p>${text}</p>`); }
+  else {
+    savePosition({ type: 'cube', role: 'take', P: g.P, your: v === 'take' ? 'took' : 'passed', loss, sev: level, tag: title });
+    await cubeFeedback({ level, loss }, title, text, [{ label: 'Got it', value: 'ok', primary: true }]);
+  }
+  return { v, mark: markOf(level) };
+}
+
+/* ---------- computer turn ---------- */
+async function cpuMaybeResign() {
+  const g = S.g, c = g.cube, pr = await Calc.call('evalBeforeRoll', [E.swap(g.P), ctxFor(1), 1]);
+  const race = !E.contact(g.P), hp = E.pips(g.P, 0) + 2 * (15 - g.P[0]), cp = E.pips(g.P, 26);
+  const z = (cp - hp - 4) / Math.sqrt(2.26 * (cp + hp));
+  if (!(race ? (z > 2.9 || pr[0] < 0.012) : pr[0] < 0.004)) return false;
+  const need = away(0);
+  let n = pr[4] > 0.5 ? 3 : pr[3] > 0.5 ? 2 : 1;
+  while (n > 1 && (n - 1) * c >= need) n--;
+  const more = n === 1 ? pr[3] : n === 2 ? pr[4] : 0;
+  const extra = more >= 0.05 && n * c < need ? ` If you play on, you win ${n === 1 ? 'a gammon' : 'a backgammon'} about ${pct(more)} of the time.` : '';
+  const pts = n * c, what = n === 3 ? 'a backgammon' : n === 2 ? 'a gammon' : 'a single game';
+  const ptxt = `${pts} point${pts > 1 ? 's' : ''}`;
+  logLine(1, '', `offers to resign (${ptxt})`);
+  const v = await dialog({ inline: true, cls: 'good', title: 'Bert offers to resign', html: `<p>Bert has no realistic way left to win this game. He offers to concede ${what}, giving you ${ptxt}.</p><p class="nums">Accept to take the points now, or decline to keep playing for more.${extra} If you decline, he may offer again on a later turn.</p>`, buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
+  if (v === 'no') { logLine(0, '', 'decline'); status('You declined. Bert plays on.', 1800); return false; }
+  logLine(0, '', 'accept');
+  S.busy = false; endGame(0, pts, 'resign');
+  return true;
+}
+async function cpuTurn() {
+  const g = S.g; if (g.phase === 'over') return;
+  g.turn = 1; g.phase = 'cpu'; S.busy = true; render(); updateUI();
+  status('Bert is thinking…');
+  await sleep(380);
+  if (await cpuMaybeResign()) return;
+  if (canDouble(1)) {
+    const ctx = ctxFor(1), L = E.LEVELS[ST.level];
+    await nextFrame();
+    let pr = L.cubeDepth ? await Calc.call('evalBeforeRoll', [E.swap(g.P), ctx, 1]) : E.evalBeforeRoll(E.swap(g.P), ctx, 0); pr = noisy(pr, L.cubeNoise);
+    const ca = E.cubeAnalysis(pr, ctx);
+    if (ca.action === 'double') {
+      logLine(1, '', `doubles to ${g.cube * 2}`);
+      const r = await humanRespondToDouble();
+      if (r.v === 'pass') { logLine(0, '', 'pass', r.mark); S.busy = false; return endGame(1, g.cube, 'pass'); }
+      g.cube *= 2; g.owner = 0; logLine(0, '', 'take', r.mark); render();
+    }
+  }
+  const a = rollDie(), b = rollDie();
+  await rollAnim(1, a, b);
+  await cpuPlay([a, b]);
+}
+async function cpuPlay(dice) {
+  const g = S.g; g.turn = 1; g.phase = 'cpu'; S.busy = true; updateUI();
+  status(`Bert rolled <b>${diceText(dice)}</b>…`);
+  await nextFrame();
+  const t0 = performance.now();
+  const Pc = E.swap(g.P), m = ST.level === 'perfect' ? await Calc.call('chooseMove', [Pc, dice[0], dice[1], ctxFor(1), 'perfect', null]) : E.chooseMove(Pc, dice[0], dice[1], ctxFor(1), ST.level, rng);
+  const wait = 420 - (performance.now() - t0); if (wait > 0) await sleep(wait);
+  const before = g.P.slice();
+  if (!m.steps.length) { logLine(1, diceText(dice), 'cannot move'); status(`Bert rolled <b>${diceText(dice)}</b> and can’t move.`, 1400); await sleep(1300); }
+  else {
+    for (const st of m.steps) { await animStep(1, st[0], st[3]); await sleep(moveDur() ? 70 : 0); }
+    logLine(1, diceText(dice), E.fmtMove(m.steps));
+    S.lastCpu = { P: before, steps: m.steps };
+  }
+  if (g.P[26] === 15) { S.busy = false; return bearoffWin(1); }
+  await sleep(250);
+  S.busy = false;
+  beginHumanTurn();
+  if (m.steps.length) status(`Bert played <b>${E.fmtMove(m.steps)}</b>. Your turn.`, 3500);
+  updateUI();
+}
+
+/* ---------- game end ---------- */
+function bearoffWin(side) {
+  const P = side === 0 ? S.g.P : E.swap(S.g.P), o = E.outcome(P);
+  const mult = o[2] ? 3 : o[1] ? 2 : 1;
+  endGame(side, S.g.cube * mult, ['single', 'gammon', 'backgammon'][mult - 1]);
+}
+function ratingWord(pr) { return pr < 2.5 ? 'world-class' : pr < 5 ? 'expert' : pr < 8 ? 'advanced' : pr < 12 ? 'intermediate' : pr < 18 ? 'casual' : 'beginner'; }
+function statsSummaryHTML(scope) {
+  const g = S.gstats || newStats(), m = S.stats;
+  const row = (l, a, b) => `<span class="h">${l}</span><span class="v">${a}</span><span class="v">${b}</span>`;
+  let h = `<div class="cmp"><span></span><span class="h">This game</span><span class="h">This match</span>` +
+    row('Decisions checked', g.dec, m.dec) + row('Best moves', g.best || 0, m.best || 0) + row('Inaccuracies', g.inacc, m.inacc) +
+    row('Blunders', g.blund, m.blund) + row('Error rate', `<b>${prText(g)}</b>`, `<b>${prText(m)}</b>`) + '</div>';
+  const st = scope === 'match' ? m : g, pr = st.dec ? Math.max(0, st.loss) / st.dec * 500 : 0, w = ratingWord(pr);
+  if (!g.dec && scope !== 'match') h += '<p class="nums">No decisions were checked this game.</p>';
+  else if (st.dec >= 3) h += `<p>Your error rate ${scope === 'match' ? 'over the match' : 'this game'} was ${pr.toFixed(1)}, typical of ${w === 'world-class' || w === 'expert' || w === 'advanced' || w === 'intermediate' ? 'an' : 'a'} ${w} player.${st.blund ? ' Cutting out blunders is the fastest way to improve it.' : ''}</p>`;
+  if (g.worst) h += `<p class="nums">Costliest mistake this game: <span class="mv">${esc(g.worst.um)}</span>, where <span class="mv">${esc(g.worst.bm)}</span> was ${g.worst.loss.toFixed(3)} better.</p>`;
+  return h;
+}
+async function endGame(winner, pts, how) {
+  const g = S.g, m = S.match;
+  g.phase = 'over'; S.ts = null; S.sel = null; S.dests = null; S.busy = false; render(); updateUI();
+  m.score[winner] += pts; updateScore();
+  const kind = how === 'gammon' ? 'a gammon' : how === 'backgammon' ? 'a backgammon' : how === 'pass' ? 'a passed double' : how === 'resign' ? 'by resignation' : 'a single game';
+  logSep(`${winner === 0 ? 'You win' : 'Bert wins'} ${pts} point${pts > 1 ? 's' : ''} (${kind}).`);
+  status(winner === 0 ? 'You won the game.' : 'Bert won the game.');
+  const over = m.score[winner] >= m.length;
+  const st = S.stats, pr = st.dec ? st.loss / st.dec * 500 : 0;
+  if (over) {
+    m.over = true;
+    const rating = pr < 2.5 ? 'world-class' : pr < 5 ? 'expert' : pr < 8 ? 'advanced' : pr < 12 ? 'intermediate' : pr < 18 ? 'casual' : 'beginner';
+    const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? `You beat Bert on ${LEVEL_NAMES[ST.level]}.` : `Bert took this one, playing on ${LEVEL_NAMES[ST.level]}.`} The last game ${how === 'resign' ? 'was resigned for' : `ended in ${kind} worth`} ${pts} point${pts > 1 ? 's' : ''}.</p>` + statsSummaryHTML('match');
+    await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the match' : 'Bert won the match', html, buttons: [{ label: 'Play another match', value: 'new', primary: true }] });
+    newMatch();
+    return;
+  }
+  const nextCrawford = !m.crawfordDone && (away(0) === 1 || away(1) === 1);
+  const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? 'You win' : 'Bert wins'} ${kind}, worth ${pts} point${pts > 1 ? 's' : ''}${g.cube > 1 ? ` with the cube on ${g.cube}` : ''}. First to ${m.length} wins the match.</p>` +
+    (nextCrawford ? `<p>${away(0) === 1 ? 'You are' : 'Bert is'} one point from victory, so the next game is the Crawford game: nobody may double in it.</p>` : '');
+  await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the game' : 'Bert won the game', html, buttons: [{ label: 'Next game', value: 'next', primary: true }] });
+  startGame();
+}
+
+/* ---------- log ---------- */
+let lastHumanLi = null;
+function logSep(text) { const li = document.createElement('li'); li.className = 'sep'; li.textContent = text; $('log').prepend(li); scrollLog(); }
+function logLine(side, dice, text, mark, isCube) {
+  const li = document.createElement('li');
+  li.innerHTML = `<span class="who">${side === 0 ? 'You' : 'Bert'}</span><span class="dice">${esc(dice)}</span><span class="what">${esc(text)}</span><span class="mk ${mark ? mark[1] : ''}" title="${mark ? mark[2] : ''}">${mark ? mark[0] : ''}</span>`;
+  $('log').prepend(li); scrollLog(); if (isCube) li.dataset.cube = '1';
+  return li;
+}
+function log(side, dice, text) { const li = logLine(side, diceText(dice), text); if (side === 0) lastHumanLi = li; return li; }
+function setLogText(li, text, mark) {
+  if (!li) return; li.querySelector('.what').textContent = text;
+  const mk = li.querySelector('.mk'); mk.textContent = mark ? mark[0] : ''; mk.className = 'mk ' + (mark ? mark[1] : ''); mk.title = mark ? mark[2] : '';
+}
+function popLog() { const l = $('log').lastElementChild; if (l && l.dataset.cube) l.remove(); }
+function scrollLog() { const l = $('log'); l.scrollTop = 0; }
+
+/* ---------- hint ---------- */
+async function onHint() {
+  const ts = S.ts; if (!ts || S.busy || S.g.phase !== 'move' || S.practice) return;
+  S.busy = true; updateUI(); status('Looking at the options…'); await nextFrame();
+  const an = await Calc.call('analyzePlay', [ts.start, ts.dice[0], ts.dice[1], ctxFor(0), '']);
+  S.busy = false;
+  const list = $('hintList'); list.innerHTML = '';
+  if (an.forced) { list.innerHTML = '<li><span></span><span>Only one legal play.</span></li>'; }
+  else an.ranked.slice(0, 3).forEach((r, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="rk">${i + 1}</span><span class="mv">${esc(E.fmtMove(r.c.steps))}</span><span class="w">${pct(r.c.probs2[0])}</span><span class="d">${i ? '−' + r.loss.toFixed(3) : 'best'}</span>`;
+    li.style.cursor = 'pointer'; li.title = 'Show this play on the board'; li.tabIndex = 0;
+    const show = () => { if (!S.busy && !S.preview) previewOnly(ts.start, r.c.steps, `Option ${i + 1}: ${E.fmtMove(r.c.steps)}`); };
+    li.onclick = show; li.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(); } };
+    list.appendChild(li);
+  });
+  $('hintSec').hidden = false;
+  updateUI();
+  toast('Tap an option to see it on the board.');
+}
+
+/* ---------- dialogs & toast ---------- */
+let dlgResolve = null, dlgOpen = false;
+function unread() { setTimeout(() => { if (!dlgOpen && $('banner').hidden) $('controls').parentNode.classList.remove('reading'); }, 0); }
+function dialog(o) { return hold(dialog0(o)); }
+function dialog0({ title, html, buttons, cls, noEsc, inline, board }) {
+  return new Promise(res => {
+    const ov = $('overlay'), d = $('dialog'), bmod = $('boardModal');
+    d.className = 'dialog ' + (cls || '') + (board ? ' onboard' : inline ? ' inline' : '');
+    d.style.maxHeight = '';
+    const ctl = $('controls');
+    const close = () => { dlgOpen = false; dlgResolve = null; if (board) { d.hidden = true; bmod.hidden = true; bmod.classList.remove('peek'); } else if (inline) { d.hidden = true; ctl.hidden = false; unread(); } else ov.hidden = true; };
+    if (board) bmod.appendChild(d);
+    else if (inline) { ctl.parentNode.insertBefore(d, ctl); ctl.hidden = true; ctl.parentNode.classList.add('reading'); } else ov.appendChild(d);
+    d.hidden = false;
+    d.innerHTML = `<h2 id="dlgTitle">${esc(title)}</h2>${html}<div class="acts"></div>`;
+    const acts = d.querySelector('.acts');
+    buttons.forEach(b => {
+      const el = document.createElement('button'); el.className = 'btn' + (b.primary ? ' primary' : ''); el.textContent = b.label;
+      el.onclick = b.action ? () => b.action(el) : () => { close(); res(b.value); };
+      acts.appendChild(el);
+    });
+    d.querySelectorAll('[data-value]').forEach(el => { el.onclick = () => { close(); res(el.dataset.value); }; });
+    dlgResolve = noEsc ? null : () => { close(); const p = buttons.find(b => b.esc) || buttons.find(b => b.primary) || buttons[buttons.length - 1]; res(p.value); };
+    dlgOpen = true;
+    if (board) {
+      bmod.classList.remove('peek'); bmod.hidden = false; d.scrollTop = 0;
+      const bw = $('boardWrap').getBoundingClientRect();
+      if (bw.height < 430 && $('dock').getBoundingClientRect().top >= bw.bottom - 4) d.style.maxHeight = Math.round(bw.height + $('dock').getBoundingClientRect().height - 10) + 'px';
+      if (bw.bottom < 60 || bw.top > innerHeight - 60) $('boardWrap').scrollIntoView({ block: 'nearest' });
+    } else if (!inline) ov.hidden = false; else { d.scrollTop = 0; const r = $('dock').getBoundingClientRect(); if (r.top > innerHeight - 80 || r.bottom < 80) $('dock').scrollIntoView({ block: 'nearest' }); }
+    const f = acts.querySelector('.primary') || acts.querySelector('button'); if (f) f.focus({ preventScroll: true });
+  });
+}
+let toastT = 0;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+
+/* ---------- pointer input ---------- */
+function svgPoint(e) { const r = $('board').getBoundingClientRect(); return [(e.clientX - r.left) / r.width * G.W, (e.clientY - r.top) / r.height * G.H]; }
+function locate(x, y) {
+  if (x >= G.tx && x <= G.tx + G.tw && y >= G.top && y <= G.bot) return { kind: 'off' };
+  if (x >= G.bx && x < G.bx + G.bw) return { kind: 'bar' };
+  if (x < G.lx) return { kind: 'cube' };
+  let col = -1, half = '';
+  if (x >= G.lx && x < G.lx + 6 * G.pw) { col = Math.floor((x - G.lx) / G.pw); half = 'L'; }
+  else if (x >= G.rx && x < G.rx + 6 * G.pw) { col = Math.floor((x - G.rx) / G.pw); half = 'R'; }
+  if (col < 0) return null;
+  const top = y < G.mid;
+  if (half === 'R' && y > G.top + G.ph + 4 && y < G.bot - G.ph - 4 && x > G.rx + 60 && x < G.rx + 6 * G.pw - 60) return { kind: 'dice', hp: top ? 19 + col : 6 - col };
+  return { kind: 'point', hp: half === 'L' ? (top ? 13 + col : 12 - col) : (top ? 19 + col : 6 - col) };
+}
+function targetOf(loc) { if (!loc) return null; if (loc.kind === 'point' || loc.kind === 'dice') return loc.hp; if (loc.kind === 'off') return 0; if (loc.kind === 'bar') return 25; return null; }
+function onDown(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  const g = S.g; if (!g || S.busy || S.preview) return;
+  const [x, y] = svgPoint(e), loc = locate(x, y);
+  if (loc && loc.kind === 'dice' && (g.phase === 'preroll' || g.phase === 'opening')) { onRoll(); return; }
+  if (loc && loc.kind === 'cube' && g.phase === 'preroll' && canDouble(0)) { onDouble(); return; }
+  if (g.phase !== 'move' || !S.ts) return;
+  const t = targetOf(loc), P = g.P;
+  if (S.sel != null && S.dests && t != null && S.dests.has(t)) { doHumanPath(S.dests.get(t), false); return; }
+  let src = null;
+  if (t === 25 && P[25] > 0) src = 25; else if (t != null && t >= 1 && t <= 24 && P[t] > 0) src = t;
+  if (src == null) { if (S.sel != null) clearSel(); return; }
+  if (P[25] > 0 && src !== 25) { toast('Bring your checker in from the bar first.'); selectSrc(25, true); return; }
+  const toggle = S.sel === src;
+  if (!toggle && !selectSrc(src)) return;
+  S.drag = { src, x0: x, y0: y, moved: false, toggle };
+  try { $('board').setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  e.preventDefault();
+}
+function clickTarget(src) {
+  const ts = S.ts, g = S.g, need = ts.maxUsed - ts.played.length;
+  for (const die of [...new Set(ts.rem)].sort((a, b) => b - a)) {
+    const r = E.step(g.P, src, die);
+    if (r && need > 0 && canReach(r.P, removeOne(ts.rem, die), need - 1)) return r.to;
+  }
+  return null;
+}
+function clearHover() { $('board').style.cursor = ''; if (S.hv) { S.hv = null; renderHL(); renderFX(); } }
+function hoverAt(e) {
+  if (e.pointerType && e.pointerType !== 'mouse') return;
+  const g = S.g, ts = S.ts;
+  if (!g || g.phase !== 'move' || !ts || S.busy || S.preview || S.sel != null || ts.played.length >= ts.maxUsed) return clearHover();
+  const [x, y] = svgPoint(e), t = targetOf(locate(x, y)), P = g.P;
+  let src = null;
+  if (t === 25 && P[25] > 0) src = 25; else if (t != null && t >= 1 && t <= 24 && P[t] > 0 && P[25] === 0) src = t;
+  if (src == null) return clearHover();
+  const k = src + '|' + ts.played.length + '|' + ts.rem.join('');
+  if (S.hv && S.hv.k === k) return;
+  const dests = destinations(src);
+  if (!dests.size) { $('board').style.cursor = 'not-allowed'; if (S.hv) { S.hv = null; renderHL(); renderFX(); } return; }
+  S.hv = { k, src, dests, click: clickTarget(src) };
+  $('board').style.cursor = 'pointer';
+  renderHL(); renderFX();
+}
+function onMove(e) {
+  const d = S.drag; if (!d) return hoverAt(e);
+  const [x, y] = svgPoint(e);
+  if (!d.moved && Math.hypot(x - d.x0, y - d.y0) > 12) { d.moved = true; S.hidden = [{ side: 0, own: d.src }]; render(); }
+  if (d.moved) {
+    S.ghost = [x, y]; const t = targetOf(locate(x, y)); const hv = S.dests && t != null && S.dests.has(t) ? t : null;
+    if (hv !== S.hover) { S.hover = hv; renderHL(); }
+    renderFX();
+  }
+}
+function onUp(e) {
+  const d = S.drag; if (!d) return; S.drag = null;
+  if (d.moved) {
+    S.ghost = null; S.hidden = []; S.hover = null;
+    const [x, y] = svgPoint(e), t = targetOf(locate(x, y));
+    if (t != null && S.dests && S.dests.has(t)) { doHumanPath(S.dests.get(t), true); return; }
+    render(); return;
+  }
+  clickMove(d.src);
+}
+function clickMove(src) {
+  const ts = S.ts, g = S.g; if (!ts || S.busy || g.phase !== 'move') return;
+  const need = ts.maxUsed - ts.played.length;
+  const dice = [...new Set(ts.rem)].sort((a, b) => b - a);
+  for (const die of dice) {
+    const r = E.step(g.P, src, die);
+    if (r && need > 0 && canReach(r.P, removeOne(ts.rem, die), need - 1)) { doHumanPath([[src, r.to, r.hit, die]], false); return; }
+  }
+  clearSel();
+}
+function onCancel() { if (S.drag) { S.drag = null; S.ghost = null; S.hidden = []; S.hover = null; render(); } }
+
+/* ---------- settings ---------- */
+async function openSettings() {
+  if (dlgOpen || S.preview) return;
+  const opt = (v, l, cur) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${l}</option>`;
+  const html = `<div class="form">
+    <label class="row"><span>Match length<span class="hint">Takes effect when you start a new match.</span></span><select id="fLen">${[1, 3, 5, 7, 9, 11].map(n => opt(n, n + (n === 1 ? ' point' : ' points'), ST.matchLength)).join('')}</select></label>
+    <label class="row"><span>Stop the game for<span class="hint">The coach still rates every move in the side panel.</span></span><select id="fAl">${opt('blunders', 'Blunders', ST.alerts)}${opt('all', 'Blunders and inaccuracies', ST.alerts)}${opt('off', 'Nothing', ST.alerts)}</select></label>
+    <label class="row"><span>Animation</span><select id="fSp">${opt('normal', 'Normal', ST.speed)}${opt('fast', 'Fast', ST.speed)}${opt('off', 'Off', ST.speed)}</select></label>
+    <label class="row"><span>Finish my move automatically when the dice are used</span><input type="checkbox" id="fAd"${ST.autoDone ? ' checked' : ''}></label>
+    <label class="row"><span>Play forced moves for me</span><input type="checkbox" id="fAf"${ST.autoForced ? ' checked' : ''}></label>
+    <label class="row"><span>Show Bert’s last move</span><input type="checkbox" id="fSl"${ST.showLast ? ' checked' : ''}></label>
+    <label class="row"><span>Show pip counts</span><input type="checkbox" id="fPc"${ST.showPips ? ' checked' : ''}></label>
+    <label class="row"><span>Show point numbers</span><input type="checkbox" id="fPn"${ST.showNumbers ? ' checked' : ''}></label>
+  </div>`;
+  const pending = {};
+  const p = dialog({ title: 'Settings', html, buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'save', primary: true }] });
+  const grab = () => { pending.len = +$('fLen').value; pending.al = $('fAl').value; pending.sp = $('fSp').value; pending.ad = $('fAd').checked; pending.af = $('fAf').checked; pending.sl = $('fSl').checked; pending.pc = $('fPc').checked; pending.pn = $('fPn').checked; };
+  $('dialog').addEventListener('change', grab); grab();
+  const v = await p;
+  if (v !== 'save') return;
+  const lenChanged = pending.len !== ST.matchLength;
+  Object.assign(ST, { matchLength: pending.len, alerts: pending.al, speed: pending.sp, autoDone: pending.ad, autoForced: pending.af, showLast: pending.sl, showPips: pending.pc, showNumbers: pending.pn });
+  saveJSON('bgcoach.settings', ST); render(); updateUI();
+  if (lenChanged) {
+    const w = await dialog({ title: 'Start a new match?', html: `<p>The new length of ${ST.matchLength} point${ST.matchLength > 1 ? 's' : ''} applies to the next match.</p>`, buttons: [{ label: 'Later', value: 'no' }, { label: 'Start new match', value: 'yes', primary: true }] });
+    if (w === 'yes') newMatch();
+  }
+}
+async function onResign() {
+  const g = S.g; if (!g) return;
+  if (S.practice) { toast('Stop practice first to get back to your game.'); return; }
+  if (dlgOpen || S.preview) { toast('Close the open panel first, then resign.'); return; }
+  const myTurn = () => !S.busy && S.g === g && (g.phase === 'opening' || g.phase === 'preroll' || g.phase === 'move');
+  if (!myTurn()) { toast(g.phase === 'over' ? 'This game is already over.' : 'Wait for Bert to finish his turn, then resign.'); return; }
+  const c = g.cube, pl = n => `${n} point${n > 1 ? 's' : ''}`;
+  const v = await dialog({ title: 'Resign this game?', html: `<p>Choose what you concede. ${c > 1 ? `The cube is on ${c}, so every option counts ${c} times. ` : ''}Bert may decline if he expects to win more by playing on.</p>`,
+    buttons: [{ label: 'Cancel', value: 0, esc: true }, { label: `Single game (${pl(c)})`, value: 1 }, { label: `Gammon (${pl(2 * c)})`, value: 2 }, { label: `Backgammon (${pl(3 * c)})`, value: 3 }] });
+  if (!v || !myTurn()) return;
+  const P0 = S.ts ? S.ts.start : g.P;
+  const prC = E.flip(await Calc.call('evalBeforeRoll', [P0, ctxFor(0), 1]));
+  const playOn = E.mwc(prC, ctxFor(1)), accept = E.met(away(1) - v * c, away(0), S.match.crawfordDone);
+  if (accept + 0.002 < playOn) {
+    logLine(0, '', `offer to resign for ${pl(v * c)}, declined`);
+    await dialog({ title: 'Resignation declined', html: `<p>Bert turns down ${pl(v * c)}: he expects to win more than that by playing on. Offer more, or keep playing.</p>`, buttons: [{ label: 'OK', value: 1, primary: true }] });
+    return;
+  }
+  logLine(0, '', `resign (${pl(v * c)})`);
+  endGame(1, v * c, 'resign');
+}
+let cfOpen = null;
+function confirmBox(title, text, okLabel, cancelLabel) {
+  return new Promise(res => {
+    const ov = $('cfOverlay'), box = $('cfBox');
+    box.innerHTML = `<h2 id="cfTitle">${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="btn" data-v="0">${esc(cancelLabel)}</button><button class="btn primary" data-v="1">${esc(okLabel)}</button></div>`;
+    const done = v => { ov.hidden = true; cfOpen = null; res(v); };
+    box.querySelectorAll('button').forEach(b => { b.onclick = () => done(b.dataset.v === '1'); });
+    cfOpen = () => done(false);
+    ov.hidden = false; box.querySelector('.primary').focus({ preventScroll: true });
+  });
+}
+async function confirmNew() {
+  if (cfOpen) return;
+  const inProgress = S.practice || S.match.score[0] + S.match.score[1] > 0 || (S.g && S.g.phase !== 'opening');
+  if (inProgress && !(await confirmBox('Start a new match?', S.practice ? 'This ends practice and discards your paused match and its stats. Your saved practice positions are kept.' : 'The current match and its stats will be discarded.', 'Start new match', 'Keep playing'))) return;
+  newMatch();
+}
+
+/* ---------- wiring ---------- */
+function init() {
+  drawStatic();
+  const svg = $('board');
+  svg.addEventListener('pointerdown', onDown);
+  svg.addEventListener('pointermove', onMove);
+  svg.addEventListener('pointerup', onUp);
+  svg.addEventListener('pointercancel', onCancel);
+  svg.addEventListener('pointerleave', clearHover);
+  $('btnRoll').onclick = onRoll;
+  $('btnDouble').onclick = onDouble;
+  $('btnUndo').onclick = onUndo;
+  $('btnDone').onclick = () => { if (S.ts && S.ts.played.length === S.ts.maxUsed && !S.busy) finishHumanMove(false); };
+  $('btnHint').onclick = onHint;
+  $('btnNew').onclick = confirmNew;
+  $('btnResign').onclick = onResign;
+  $('btnPractice').onclick = togglePractice;
+  $('stPR').onclick = openErrorRates;
+  updatePracticeBtn();
+  $('btnSet').onclick = openSettings;
+  $('btnFull').onclick = toggleFull; $('btnFull2').onclick = toggleFull;
+  document.addEventListener('fullscreenchange', updateFullBtn); document.addEventListener('webkitfullscreenchange', updateFullBtn);
+  updateFullBtn();
+  document.querySelectorAll('input[name=lvl]').forEach(r => {
+    r.checked = r.value === ST.level;
+    r.onchange = () => { ST.level = r.value; saveJSON('bgcoach.settings', ST); toast(`Bert’s strength: ${LEVEL_NAMES[ST.level]}.`); };
+  });
+  document.addEventListener('keydown', e => {
+    if (cfOpen) { if (e.key === 'Escape') cfOpen(); return; }
+    if (dlgOpen) { if (e.key === 'Escape' && dlgResolve) dlgResolve(); return; }
+    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); toggleFull(); return; }
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'BUTTON')) return;
+    const g = S.g; if (!g) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      if (g.phase === 'opening' || g.phase === 'preroll') { e.preventDefault(); onRoll(); }
+      else if (g.phase === 'move' && S.ts && S.ts.played.length === S.ts.maxUsed) { e.preventDefault(); finishHumanMove(false); }
+    } else if (e.key === 'u' || e.key === 'Backspace') { if (g.phase === 'move') { e.preventDefault(); onUndo(); } }
+    else if (e.key === 'h') { onHint(); }
+    else if (e.key === 'd') { onDouble(); }
+    else if (e.key === 'Escape') { if ($('drawer').classList.contains('open')) closeDrawer(); else if (S.sel != null) clearSel(); }
+  });
+  initDrawer();
+  Calc.start();
+  newMatch();
+}
+init();
+window.__bg = { PRget: () => PR, Calc, S, E, ST, destinations, slotXY, pointX, G };
+})();

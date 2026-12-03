@@ -10,32 +10,54 @@ The owner (Evert) writes in Dutch but the game's interface is in English. Keep U
 ## Where things are
 
 ```
-src/backgammon.html        the whole game: page, styles, engine, trained network weights, interface (one file)
-tools/extract.mjs          copies the engine and weights out of the HTML into build/ for Node tests
+src/index.html             page skeleton and markup, with <!--#include FILE--> markers for the parts below
+src/styles.css             all styles
+src/engine.js              engine (inlined as <script id="bgEngineSrc">), also loaded by Node tests
+src/weights.b64            trained network weights, base64 (inlined as the string window.BG_WEIGHTS)
+src/ui.js                  interface
+tools/build.mjs            builds build/backgammon.html (the game, one file) + build/engine.cjs, build/weights.b64
+tools/extract.mjs          same as build.mjs; kept so older commands still work
+tests/build/               checks that every part is inlined unchanged into the built page
 tests/engine/              Node checks: move generation, bear-off database, self-play at every level
 tests/browser/             Playwright play-through on desktop, phone portrait and phone landscape
-tests/gnubg/               scores Bert's choices against GNU Backgammon (needs gnubg installed)
+tests/gnubg/               scores Bert's choices against GNU Backgammon (needs gnubg installed; run_windows.ps1 on Windows)
 ```
 
-The single self-contained HTML file is the deliverable: it is what gets published and shared. If the source is
-split into separate files, add a build step that produces one self-contained HTML file again, and keep the
-`<script id="bgEngineSrc">` element (the background worker is built from its text, see below).
+The single self-contained HTML file `build/backgammon.html` is the deliverable: it is what gets published and
+shared. Build it with `node tools/build.mjs` (or `npm run build`); `build/` is not in git. Edit the files in `src/`,
+never the built file. `src/index.html` does not run on its own.
+
+Build rules: each `<!--#include FILE-->` marker is replaced by that file's text minus one trailing newline; the
+build refuses a part that contains `</script>` or `</style>` (it would end its tag early) or weights that are not
+plain base64. Keep the `<script id="bgEngineSrc">` element in `src/index.html`: the background worker is built from
+its text (see below). The split on 3 December 2026 was checked byte-identical to the original single file.
 
 ## How to test
 
 Run these after every change, and add tests for new behaviour.
 
 ```
-node tools/extract.mjs && node tests/engine/engine.test.cjs     # ~1 s, no dependencies
+npm test                                                         # ~1 s: builds, then build checks + engine checks
 pip install playwright && python -m playwright install chromium  # once
-python tests/browser/playthrough.py                              # ~3 min; fails on any page error or layout overflow
+python tests/browser/playthrough.py                              # ~3 min; builds, plays build/backgammon.html;
+                                                                 # fails on any page error or layout overflow
 ```
 
 Strength checks against GNU Backgammon (`brew install gnubg`, `apt install gnubg`, or gnubg.org on Windows):
 
 ```
+node tools/build.mjs
 node tests/gnubg/make_positions.cjs <category> 40      # bearoff, race, bearoff_contact, gammon_save, gammon_win, midgame
 gnubg -t -q -p tests/gnubg/score.py                    # or BG_CAT=<category> gnubg -t -q -p tests/gnubg/score.py
+```
+
+On Windows (`winget install --id GNU.gnubg -e`) use the runner instead. The Windows build garbles non-ASCII paths
+(this folder has "Privé" in it) and starts scripts in its own install folder without `__file__`, so the runner copies
+the files to an ASCII temp folder and starts `score.py` from there:
+
+```
+powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Generate          # make 40 per category, score all
+powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Category race     # score existing positions
 ```
 
 Baseline from 3 December 2026 (40 positions per category, error rate = average equity loss x 500, lower is better;
@@ -52,15 +74,15 @@ Baseline from 3 December 2026 (40 positions per category, error rate = average e
 
 Don't call an engine change an improvement unless these numbers (on the same seeds, or more positions) improve.
 
-## Architecture of the HTML file
+## Architecture of the game
 
-**Engine** (`<script id="bgEngineSrc">`, exported as `window.BGEngine`, and as a CommonJS module for Node):
+**Engine** (`src/engine.js`, inlined as `<script id="bgEngineSrc">`, exported as `window.BGEngine`, and as a CommonJS module for Node):
 - Position: `Int8Array(52)`. `[0..25]` is the side to move, `[26..51]` the opponent, each in its own numbering:
   index 0 = borne off, 1..24 = points (moving towards 0), 25 = bar. Bert's point j is the human's point 25 - j.
 - `genMoves` returns unique resulting positions with their steps; it enforces "use both dice / the larger die".
 - Evaluation: a TD self-play neural network, 201 inputs, 80 hidden, 5 outputs (win, win gammon, win backgammon,
-  lose gammon, lose backgammon) for the side that just moved. About 530,000 self-play games. Weights are the
-  base64 string `window.BG_WEIGHTS` (Float32: W1 201x80, B1 80, W2 5x80, B2 5).
+  lose gammon, lose backgammon) for the side that just moved. About 530,000 self-play games. Weights are
+  `src/weights.b64`, inlined as the string `window.BG_WEIGHTS` (Float32: W1 201x80, B1 80, W2 5x80, B2 5).
 - Corrections on top of the network: a race model (`raceG`/`raceWin`, fitted to Tom Keith's 50,000 rolled-out
   race positions), gammon calibration for contact positions (`GAMMON_CAL`, fitted to GNU Backgammon rollouts),
   opening book and reply book (GNU Backgammon rollouts), and the exact one-sided bear-off database
@@ -76,7 +98,7 @@ Don't call an engine change an improvement unless these numbers (on the same see
 engine script's text. If workers are blocked it falls back to the main thread. Always call heavy engine
 functions through `Calc.call(name, args)`.
 
-**Interface**: SVG board, state in `S` (`S.g` game, `S.match`, `S.ts` turn state, `S.stats`, `S.gstats`).
+**Interface** (`src/ui.js`, styles in `src/styles.css`, markup in `src/index.html`): SVG board, state in `S` (`S.g` game, `S.match`, `S.ts` turn state, `S.stats`, `S.gstats`).
 Every await goes through `hold()`; starting a new match bumps `EPOCH` so in-flight flows (animations,
 Bert thinking, open panels) never resume. Test hook: `window.__bg`.
 
@@ -124,7 +146,7 @@ Play and controls
   GNU Backgammon 0-ply evaluations) improved the estimates but not the move choices, so it was not shipped.
   Better: deeper search or rollouts for these positions, or train on 2-ply/rollout labels.
 - Bearing off against contact is noticeably weaker on Hard than Perfect.
-- The original TD self-play trainer (C) was lost. The trained weights are in the HTML; retraining needs a new
+- The original TD self-play trainer (C) was lost. The trained weights are in `src/weights.b64`; retraining needs a new
   trainer that reproduces the input encoding of `evalNet` exactly.
 - Saved progress lives in browser storage per web address: moving to a new host starts empty. An export/import
   option in Settings would let the owner carry it over.

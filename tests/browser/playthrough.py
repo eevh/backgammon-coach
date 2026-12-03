@@ -8,11 +8,13 @@ Setup once:  pip install playwright && python -m playwright install chromium
 Run:         python tests/browser/playthrough.py                 (desktop, phone portrait, phone landscape)
              python tests/browser/playthrough.py --steps 1500 --level perfect --only desktop
 """
-import argparse, pathlib, random, sys
+import argparse, pathlib, random, subprocess, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PAGE = (ROOT / 'src' / 'backgammon.html').as_uri()
+# Tests the built single-file game; it is rebuilt from src/ first so it is never stale.
+subprocess.run(['node', str(ROOT / 'tools' / 'build.mjs')], check=True)
+PAGE = (ROOT / 'build' / 'backgammon.html').as_uri()
 
 VIEWPORTS = {
     'desktop': dict(viewport={'width': 1320, 'height': 900}),

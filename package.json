@@ -2,11 +2,12 @@
   "name": "backgammon-coach",
   "version": "1.0.0",
   "private": true,
-  "description": "Backgammon game with a coach that explains your blunders. Single self-contained HTML file.",
+  "description": "Backgammon game with a coach that explains your blunders. Built into a single self-contained HTML file.",
   "scripts": {
+    "build": "node tools/build.mjs",
     "extract": "node tools/extract.mjs",
-    "test": "node tools/extract.mjs && node tests/engine/engine.test.cjs",
+    "test": "node tests/build/build.test.mjs && node tests/engine/engine.test.cjs",
     "test:browser": "python tests/browser/playthrough.py",
-    "gnubg:positions": "node tools/extract.mjs && node tests/gnubg/make_positions.cjs"
+    "gnubg:positions": "node tools/build.mjs && node tests/gnubg/make_positions.cjs"
   }
 }
