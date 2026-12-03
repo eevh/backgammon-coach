@@ -46,13 +46,22 @@ def run(name, opts, steps, level, seed):
         page = browser.new_page(**opts)
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.on('console', lambda m: errors.append('console: ' + m.text)
-                if m.type == 'error' and 'Failed to load resource' not in m.text else None)  # web fonts may be offline
+        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
+        # The page is self-contained: anything other than the file itself, data: and blob: (the worker) is a leak.
+        page.on('request', lambda r: errors.append('external request: ' + r.url)
+                if r.url.split(':', 1)[0] not in ('file', 'data', 'blob') else None)
         page.goto(PAGE)
         page.evaluate("s => { localStorage.clear(); localStorage.setItem('bgcoach.settings', s); }",
                       f'{{"speed":"off","level":"{level}","matchLength":3}}')
         page.reload()
         page.wait_for_timeout(500)
+        missing = page.evaluate("""async () => { await document.fonts.ready;
+            const want = ['400 16px "Atkinson Hyperlegible"', '700 16px "Atkinson Hyperlegible"',
+                          'italic 400 16px "Atkinson Hyperlegible"', '500 16px "Bricolage Grotesque"', '700 16px "Bricolage Grotesque"'];
+            await Promise.all(want.map(f => document.fonts.load(f, 'Ab1')));
+            return want.filter(f => ![...document.fonts].some(ff => ff.status === 'loaded' &&
+              f.includes(ff.family.replace(/"/g, '')) && (ff.style === 'italic') === f.startsWith('italic'))); }""")
+        errors += ['font not loaded: ' + f for f in missing]
         st = lambda: page.evaluate(STATE)
 
         def pt(x, y):

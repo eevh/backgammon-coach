@@ -10,14 +10,17 @@ The owner (Evert) writes in Dutch but the game's interface is in English. Keep U
 ## Where things are
 
 ```
-src/index.html             page skeleton and markup, with <!--#include FILE--> markers for the parts below
+src/template.html          page skeleton and markup, with <!--#include FILE--> markers for the parts below
+src/fonts.css              @font-face rules for the two fonts (url(fonts/...) inlined as data: URLs by the build)
+src/fonts/                 Atkinson Hyperlegible 400/700/italic, Bricolage Grotesque (variable 500-700): Latin
+                           subset .woff2 from Google Fonts, with their SIL Open Font License texts
 src/styles.css             all styles
 src/engine.js              engine (inlined as <script id="bgEngineSrc">), also loaded by Node tests
 src/weights.b64            trained network weights, base64 (inlined as the string window.BG_WEIGHTS)
 src/ui.js                  interface
 tools/build.mjs            builds build/backgammon.html (the game, one file) + build/engine.cjs, build/weights.b64
 tools/extract.mjs          same as build.mjs; kept so older commands still work
-tests/build/               checks that every part is inlined unchanged into the built page
+tests/build/               checks that every part and font is inlined unchanged and nothing external is referenced
 tests/engine/              Node checks: move generation, bear-off database, self-play at every level
 tests/browser/             Playwright play-through on desktop, phone portrait and phone landscape
 tests/gnubg/               scores Bert's choices against GNU Backgammon (needs gnubg installed; run_windows.ps1 on Windows)
@@ -25,11 +28,18 @@ tests/gnubg/               scores Bert's choices against GNU Backgammon (needs g
 
 The single self-contained HTML file `build/backgammon.html` is the deliverable: it is what gets published and
 shared. Build it with `node tools/build.mjs` (or `npm run build`); `build/` is not in git. Edit the files in `src/`,
-never the built file. `src/index.html` does not run on its own.
+never the built file. `src/template.html` is not the game: opened directly it shows unstyled markup.
 
 Build rules: each `<!--#include FILE-->` marker is replaced by that file's text minus one trailing newline; the
 build refuses a part that contains `</script>` or `</style>` (it would end its tag early) or weights that are not
-plain base64. Keep the `<script id="bgEngineSrc">` element in `src/index.html`: the background worker is built from
+plain base64. In `.css` parts, `url(fonts/NAME.woff2)` (also .woff, .png, .svg) becomes a data: URL.
+
+The built page makes no network requests at all (the fonts are embedded since 3 December 2026, so no visitor data
+goes to Google; this matters for GDPR when hosting it). Don't add CDN links, web fonts or analytics that load from
+elsewhere; the build checks and the play-through fail on any external reference or request. Characters outside the
+Latin subset (such as ★ ✓ ≈) fall back to system fonts, as they did with Google Fonts.
+
+Keep the `<script id="bgEngineSrc">` element in `src/template.html`: the background worker is built from
 its text (see below). The split on 3 December 2026 was checked byte-identical to the original single file.
 
 ## How to test
@@ -39,8 +49,8 @@ Run these after every change, and add tests for new behaviour.
 ```
 npm test                                                         # ~1 s: builds, then build checks + engine checks
 pip install playwright && python -m playwright install chromium  # once
-python tests/browser/playthrough.py                              # ~3 min; builds, plays build/backgammon.html;
-                                                                 # fails on any page error or layout overflow
+python tests/browser/playthrough.py                              # ~3 min; builds, plays build/backgammon.html; fails on
+                                                                 # any page error, external request, missing font or layout overflow
 ```
 
 Strength checks against GNU Backgammon (`brew install gnubg`, `apt install gnubg`, or gnubg.org on Windows):
@@ -98,7 +108,7 @@ Don't call an engine change an improvement unless these numbers (on the same see
 engine script's text. If workers are blocked it falls back to the main thread. Always call heavy engine
 functions through `Calc.call(name, args)`.
 
-**Interface** (`src/ui.js`, styles in `src/styles.css`, markup in `src/index.html`): SVG board, state in `S` (`S.g` game, `S.match`, `S.ts` turn state, `S.stats`, `S.gstats`).
+**Interface** (`src/ui.js`, styles in `src/styles.css`, markup in `src/template.html`): SVG board, state in `S` (`S.g` game, `S.match`, `S.ts` turn state, `S.stats`, `S.gstats`).
 Every await goes through `hold()`; starting a new match bumps `EPOCH` so in-flight flows (animations,
 Bert thinking, open panels) never resume. Test hook: `window.__bg`.
 
