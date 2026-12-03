@@ -19,6 +19,7 @@ E.loadWeights(fs.readFileSync(path.join(root, 'build', 'weights.b64'), 'utf8'));
 
 const cat = process.argv[2], N = +(process.argv[3] || 60);
 let seed = +(process.argv[4] || 7);
+const tag = seed === 7 ? '' : `_s${seed}`;   // the baseline uses seed 7; other seeds get their own file
 const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
 const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
 const place = (P, off, n, lo, hi) => { for (let k = 0; k < n; k++) P[off + ri(lo, hi)]++; };
@@ -79,6 +80,6 @@ while (out.length < N) {
   out.push({ P: Array.from(P), dice: [a, b], hard, perfect,
     cands: cands.map(c => ({ key: c.key, move: E.fmtMove(c.steps), Q: Array.from(c.pos) })) });
 }
-const file = path.join(__dirname, `positions_${cat}.json`);
+const file = path.join(__dirname, `positions_${cat}${tag}.json`);
 fs.writeFileSync(file, JSON.stringify(out));
 console.log(`${cat}: ${out.length} positions, ${out.reduce((t, x) => t + x.cands.length, 0)} plays -> ${path.relative(root, file)}`);

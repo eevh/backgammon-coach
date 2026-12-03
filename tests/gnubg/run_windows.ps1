@@ -16,7 +16,8 @@ Usage (from the project folder):
 param(
     [string]$Category = '',
     [switch]$Generate,
-    [int]$Count = 40
+    [int]$Count = 40,
+    [string]$Script = 'score.py'   # or oracle.py (rates every play at 2-ply; results are copied back here)
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -53,10 +54,11 @@ $work = Join-Path ([IO.Path]::GetTempPath()) 'bgcoach-gnubg'
 if ($work -match '[^\x20-\x7E]') { throw "Temporary folder '$work' contains non-ASCII characters; set TEMP to an ASCII path." }
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force $work | Out-Null
-Copy-Item (Join-Path $here 'score.py') $work
+Copy-Item (Join-Path $here $Script) $work
 Copy-Item $files $work
+Get-ChildItem $here -Filter 'oracle_*.json' | Copy-Item -Destination $work   # oracle.py skips what is already rated
 
-$score = Join-Path $work 'score.py'
+$score = Join-Path $work $Script
 $wrapper = Join-Path $work 'run.py'
 $lines = @()
 if ($Category) { $lines += "import os; os.environ['BG_CAT'] = '$Category'" }
@@ -68,4 +70,5 @@ $out = & $cli -t -q -p $wrapper
 # Drop GNU Backgammon's start-up banner.
 $out | Where-Object { $_ -notmatch '^(GNU Backgammon \d|Copyright \(C\)|This program comes with|This is free software)' } |
     ForEach-Object { $_ }
+Get-ChildItem $work -Filter 'oracle_*.json' | Copy-Item -Destination $here
 if (@($out | Where-Object { $_ -cmatch '^Traceback|^\w+Error: ' }).Count) { exit 1 }

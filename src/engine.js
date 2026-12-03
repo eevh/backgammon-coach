@@ -850,10 +850,16 @@ function boWinOnRoll(iA, iB) {
   return p;
 }
 function setExact(v) { EXACT = !!v; }
+/* experimental switches, used by tests/gnubg/eval_variants.cjs to compare engine variants */
+let OPTS = {};
+function setOpts(o) { OPTS = Object.assign({}, o); }
+function getOpts() { return OPTS; }
 function boReady() { return !!BO; }
 function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
+/* distribution of the number of rolls to bear off (index n = P(exactly n rolls)) for a side with all checkers home */
+function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
-const api = { RACE_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
+const api = { setOpts, getOpts, raceG, boDist, boHome, RACE_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
   flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;
