@@ -137,7 +137,9 @@ Coach and ratings
 
 Play and controls
 - The computer is called Bert; use "he/his".
-- A single click on a checker moves it by the higher die if legal, otherwise the other die. Dragging also works.
+- A single click on a checker moves it by the higher die if legal, otherwise the other die. A right-click (mouse
+  only; the board has no browser context menu) moves it by the lower die if legal, otherwise the other die.
+  Dragging also works.
   Hovering a checker highlights its destinations.
 - Dice of the last roll stay visible until the next roll. Move list newest first.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).

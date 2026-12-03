@@ -502,7 +502,7 @@ function updateUI() {
   else if (ph === 'move' && ts) {
     const left = ts.maxUsed - ts.played.length;
     if (!left) status(`Move complete. Press <b>Done</b>, or <b>Undo</b> to change it.`);
-    else status(`You rolled <b>${diceText(ts.dice)}</b>. Click a checker to move it by the higher die, or drag it to a highlighted point.`);
+    else status(`You rolled <b>${diceText(ts.dice)}</b>. Click a checker to move it by the higher die${matchMedia('(hover: hover) and (pointer: fine)').matches ? ' (right-click: lower die)' : ''}, or drag it to a highlighted point.`);
   }
 }
 
@@ -1447,6 +1447,7 @@ function locate(x, y) {
 }
 function targetOf(loc) { if (!loc) return null; if (loc.kind === 'point' || loc.kind === 'dice') return loc.hp; if (loc.kind === 'off') return 0; if (loc.kind === 'bar') return 25; return null; }
 function onDown(e) {
+  if (e.button === 2) { onRightDown(e); return; }
   if (e.button !== undefined && e.button !== 0) return;
   const g = S.g; if (!g || S.busy || S.preview) return;
   const [x, y] = svgPoint(e), loc = locate(x, y);
@@ -1510,10 +1511,23 @@ function onUp(e) {
   }
   clickMove(d.src);
 }
-function clickMove(src) {
+// Right-click (mouse only) on one of your checkers: move it by the lower die if legal, otherwise the other die.
+function onRightDown(e) {
+  if (e.pointerType && e.pointerType !== 'mouse') return;
+  const g = S.g; if (!g || S.busy || S.preview || S.drag || g.phase !== 'move' || !S.ts) return;
+  e.preventDefault();
+  const [x, y] = svgPoint(e), t = targetOf(locate(x, y)), P = g.P;
+  let src = null;
+  if (t === 25 && P[25] > 0) src = 25; else if (t != null && t >= 1 && t <= 24 && P[t] > 0) src = t;
+  if (src == null) return;
+  if (P[25] > 0 && src !== 25) { toast('Bring your checker in from the bar first.'); selectSrc(25, true); return; }
+  if (!destinations(src).size) { toast('That checker has no legal move.'); return; }
+  clickMove(src, true);
+}
+function clickMove(src, lowFirst) {
   const ts = S.ts, g = S.g; if (!ts || S.busy || g.phase !== 'move') return;
   const need = ts.maxUsed - ts.played.length;
-  const dice = [...new Set(ts.rem)].sort((a, b) => b - a);
+  const dice = [...new Set(ts.rem)].sort((a, b) => lowFirst ? a - b : b - a);
   for (const die of dice) {
     const r = E.step(g.P, src, die);
     if (r && need > 0 && canReach(r.P, removeOne(ts.rem, die), need - 1)) { doHumanPath([[src, r.to, r.hit, die]], false); return; }
@@ -1598,6 +1612,7 @@ function init() {
   svg.addEventListener('pointerup', onUp);
   svg.addEventListener('pointercancel', onCancel);
   svg.addEventListener('pointerleave', clearHover);
+  svg.addEventListener('contextmenu', e => e.preventDefault());   // right-click moves by the lower die
   $('btnRoll').onclick = onRoll;
   $('btnDouble').onclick = onDouble;
   $('btnUndo').onclick = onUndo;

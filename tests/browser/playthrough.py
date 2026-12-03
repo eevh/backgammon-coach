@@ -1,6 +1,7 @@
 """Plays real games in a headless browser and fails on any page error.
 
-It clicks through everything a player can reach: rolling, moving checkers by click and drag, undo, doubling,
+It clicks through everything a player can reach: rolling, moving checkers by click, right-click and drag
+(checking that a click uses the higher die and a right-click the lower), undo, doubling,
 taking and passing, blunder panels (including "Show stronger play" and "Take back"), game and match ends.
 It also checks that the board, score and main buttons stay on screen without scrolling at each viewport.
 
@@ -113,8 +114,21 @@ def run(name, opts, steps, level, seed):
                     page.mouse.move(*pt(sx, sy)); page.mouse.down()
                     page.mouse.move(*pt((sx + dx) / 2, (sy + dy) / 2), steps=4); page.mouse.move(*pt(dx, dy), steps=4)
                     page.mouse.up()
-                else:                    # click: moves by the higher die
-                    page.mouse.click(*pt(sx, sy))
+                else:                    # click moves by the higher die, right-click by the lower die
+                    right = rng.random() < 0.4
+                    ts0 = page.evaluate("(() => { const t = window.__bg.S.ts; return [t.rem.slice(), t.played.length, t.maxUsed]; })()")
+                    page.mouse.click(*pt(sx, sy), button='right' if right else 'left')
+                    stats['right_clicks'] = stats.get('right_clicks', 0) + right
+                    rem, n0, mx = ts0; lo, hi = min(rem), max(rem)
+                    # Checkable when both dice give a legal single step from this checker and the move isn't finished.
+                    if lo != hi and n0 + 1 < mx and src - lo in dests and src - hi in dests and src - hi >= 1:
+                        page.wait_for_function('() => !window.__bg.S.busy')
+                        used = page.evaluate(f"(() => {{ const t = window.__bg.S.ts; return t && t.played.length > {n0} ? t.played[{n0}][3] : null; }})()")
+                        want = lo if right else hi
+                        k = 'right_checks' if right else 'left_checks'
+                        stats[k] = stats.get(k, 0) + 1
+                        if used != want:
+                            errors.append(f"{'right' if right else 'left'}-click on point {src} with {rem} used die {used}, expected {want}")
                 stats['moves'] += 1
                 page.wait_for_timeout(20)
                 undo = page.locator('#btnUndo')
@@ -129,7 +143,8 @@ def run(name, opts, steps, level, seed):
         browser.close()
     ok = not errors and not stats['layout_problems']
     print(f"{'PASS' if ok else 'FAIL'}  {name}: {stats['moves']} moves, game {final['game']}, score {final['score']}, "
-          f"{final['dec']} decisions rated, panels seen: {stats['panels']}")
+          f"{final['dec']} decisions rated, {stats.get('right_clicks', 0)} right-clicks, "
+          f"die checked {stats.get('left_checks', 0)} left / {stats.get('right_checks', 0)} right, panels seen: {stats['panels']}")
     for e in errors[:10]:
         print('      error:', e)
     for l in sorted(stats['layout_problems']):
