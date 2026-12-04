@@ -22,7 +22,8 @@ const roArg = process.argv.find(a => a.startsWith('--rollout'));
 // referee: per position, equity of each play index (undefined = not rated)
 function referee(set, oracle) {
   if (!roArg) return oracle.map(o => o.map(r => r[0]));
-  const R = JSON.parse(fs.readFileSync(path.join(__dirname, `rollout_${set}${roArg.split('=')[1] || ''}.json`), 'utf8'));
+  const f = path.join(__dirname, `rollout_${set}${roArg.split('=')[1] || ''}.json`);
+  const R = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
   const ref = oracle.map(() => []);
   for (const [id, r] of Object.entries(R)) { const [i, j] = id.split('#').map(Number); if (ref[i]) ref[i][j] = r[0]; }
   return ref;

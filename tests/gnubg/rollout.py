@@ -12,7 +12,8 @@ for the side that just played, cubeless money. Run through tests/gnubg/rollouts.
 several gnubg processes and collects the results.
 
 Environment: BG_JOBS=<name>, BG_SHARD=<k>/<K> (this process does jobs k, k+K, ...), BG_TRIALS (default 1296),
-BG_PLIES (search depth of the play, default 0).
+BG_PLIES (search depth of the play, default 0), BG_MAXJOBS (stop after this many rollouts, default 15: gnubg's Python
+interface leaks memory and a process dies after about 30 rollouts, so rollouts.cjs starts fresh processes in rounds).
 """
 import gnubg, json, os, random, time  # noqa
 
@@ -91,6 +92,7 @@ for c in ['set output output off', 'set display off', 'set jacoby off', 'new gam
 name = os.environ.get('BG_JOBS', 'test')
 k, K = map(int, os.environ.get('BG_SHARD', '0/1').split('/'))
 trials = int(os.environ.get('BG_TRIALS', '1296'))
+maxjobs = int(os.environ.get('BG_MAXJOBS', '15'))
 jobs = json.load(open(os.path.join(HERE, f'rollout_jobs_{name}.json')))
 outf = os.path.join(HERE, f'rollout_res_{name}_{k}.json')
 
@@ -105,6 +107,8 @@ t0 = time.time(); done = 0
 for n, j in enumerate(jobs):
     if n % K != k or j['id'] in res:
         continue
+    if done >= maxjobs:
+        break
     res[j['id']] = rollout(j['Q'], j['seed'], trials)
     done += 1
     if done % 5 == 0:

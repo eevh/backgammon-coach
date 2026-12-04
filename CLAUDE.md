@@ -23,7 +23,8 @@ tools/extract.mjs          same as build.mjs; kept so older commands still work
 tests/build/               checks that every part and font is inlined unchanged and nothing external is referenced
 tests/engine/              Node checks: move generation, bear-off database, self-play at every level
 tests/browser/             Playwright play-through on desktop, phone portrait and phone landscape
-tests/gnubg/               scores Bert's choices against GNU Backgammon (needs gnubg installed; run_windows.ps1 on Windows)
+tests/gnubg/               scores Bert's choices against GNU Backgammon: 2-ply ratings and rollouts (needs gnubg installed;
+                           run_windows.ps1 on Windows)
 ```
 
 The single self-contained HTML file `build/backgammon.html` is the deliverable: it is what gets published and
@@ -83,6 +84,32 @@ Baseline from 3 December 2026 (40 positions per category, error rate = average e
 | gammon_save (race) | 18/40 / 43.9 | 16/40 / 59.6 |
 
 Don't call an engine change an improvement unless these numbers (on the same seeds, or more positions) improve.
+
+**Gammon races need rollouts, not 2-ply.** GNU Backgammon's n-ply ratings of race positions with a gammon at stake
+swing wildly between plies (one play's gammon loss: 0.90 at 0-ply, 0.42 at 2-ply, 0.88 at 3-ply), so the two
+gammon rows above mostly measure gnubg's noise. Judged by rollouts (324 games per play, same dice for every play of a
+position, gnubg 0-ply play; 1-ply play gives the same verdicts within about 2 points), the same 40 positions score:
+
+| Category (rollout referee) | Hard: matched / error rate | Perfect: matched / error rate |
+|---|---|---|
+| gammon_win | 21/40 / 5.8 | 17/40 / 8.2 |
+| gammon_save | 25/40 / 3.6 | 24/40 / 2.7 |
+
+Rollout noise is about 2 points of error rate on 40 positions, so confirm any gain on a second seed (e.g. `_s101`, 150
+positions); a variant tuned on seed 7 alone has fooled us before. Tools (Windows; the scripts find gnubg-cli.exe):
+
+```
+node tests/gnubg/make_positions.cjs <category> 150 101          # extra seed -> positions_<category>_s101.json
+powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Script oracle.py   # gnubg 2-ply rating of every play
+node tests/gnubg/eval_variants.cjs <set,...> hard,perfect        # score against that 2-ply rating, in seconds
+node tests/gnubg/rollouts.cjs <set> [N] [variants]              # roll out the plays that matter (~30 min per 40 positions)
+node tests/gnubg/eval_variants.cjs <set,...> hard,perfect --rollout   # score against the rollouts
+```
+
+Engine variants are switched with `setOpts` (see `tests/gnubg/variants.cjs`; ad-hoc `name=perfect:{"opt":value}`), and
+`BG_PICKS_ONLY=1 node tests/gnubg/rollouts.cjs <set> 999 a,b` rolls out only the plays where variants a and b differ.
+gnubg's Python interface leaks memory: a process dies after about 30 rollouts, so rollouts.cjs starts fresh processes
+in rounds of 15.
 
 ## Architecture of the game
 
@@ -154,9 +181,10 @@ Play and controls
 
 ## Known weaknesses and lost work
 
-- Gammon decisions in races are weak (see baseline). A first attempt (a small gammon network fitted to 48,000
-  GNU Backgammon 0-ply evaluations) improved the estimates but not the move choices, so it was not shipped.
-  Better: deeper search or rollouts for these positions, or train on 2-ply/rollout labels.
+- Gammon decisions in races looked very weak against gnubg 2-ply, but judged by rollouts they are about as good as
+  plain races (see the rollout table). Tried and not shipped: a small gammon network fitted to gnubg 0-ply labels, a
+  timing model fitted to gnubg 2-ply labels (both learned gnubg's noise), and skipping Perfect's 2-ply in races with
+  gammon chances (better on seed 7, worse on 150 seed-101 positions). Next real step: rollout-labelled training data.
 - Bearing off against contact is noticeably weaker on Hard than Perfect.
 - The original TD self-play trainer (C) was lost. The trained weights are in `src/weights.b64`; retraining needs a new
   trainer that reproduces the input encoding of `evalNet` exactly.
