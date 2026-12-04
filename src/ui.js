@@ -230,7 +230,7 @@ function updateRating() {
   if (!r || S.practice) { el.hidden = true; el.dataset.k = ''; return; }
   const k = r.sev + '|' + r.um + '|' + (r.streak || 0);
   if (el.dataset.k === k && !el.hidden) return;
-  const sym = { best: '★', good: '✓', inaccuracy: '?', blunder: '??', unclear: '≈' }[r.sev], word = { best: 'Best', good: 'Good', inaccuracy: 'Inaccuracy', blunder: 'Blunder', unclear: 'Hard to judge' }[r.sev];
+  const sym = { best: '★', good: '✓', inaccuracy: '?', blunder: '??' }[r.sev], word = { best: 'Best', good: 'Good', inaccuracy: 'Inaccuracy', blunder: 'Blunder' }[r.sev];
   const streakTxt = r.sev === 'best' && r.streak >= 2 ? ` That’s ${r.streak} Best moves in a row${r.record ? ', a new personal record' : `; your record is ${LSTATS.bestStreak || r.streak}`}.` : '';
   const tip = r.sev === 'best' ? `You played <b>${esc(r.um)}</b>, the strongest play.${streakTxt}`
     : `You played <b>${esc(r.um)}</b>. Strongest was <b>${esc(r.bm)}</b>, which is ${r.loss.toFixed(3)} better.${r.sev === 'good' ? ' A tiny difference.' : ' The Coach panel explains why.'}`;
@@ -717,23 +717,8 @@ function coach(level, title, html) {
   if (level) markCoachNew(level);
 }
 function probsLine(pr) { return `${pct(pr[0])} to win the game, ${pct(pr[1])} gammon wins, ${pct(pr[3])} gammon losses`; }
-function gammonSaveUnclear(an, ts) {
-  const b = an.best, p = b.probs2 || b.probs;
-  if (!p || E.contact(b.pos) || ts.start[0] > 0 || away(1) <= S.g.cube) return false;
-  return p[0] < 0.1 && p[3] > 0.03 && p[3] < 0.97;
-}
-function judgeUnclear(an, ts, loss) {
-  const um = E.fmtMove(ts.played), bm = E.fmtMove(an.best.steps), u = an.user;
-  S.lastJudge = null;
-  S.rating = { sev: 'unclear', um, bm, loss, streak: S.streak || 0 }; updateRating();
-  setLogText(lastHumanLi, um, ['≈', '', 'Hard to judge']);
-  coach('unclear', 'Hard to judge', `<p>You played <span class="mv">${esc(um)}</span>. The coach slightly prefers <span class="mv">${esc(bm)}</span>, but you are racing to save a gammon, and the coach can’t judge these positions reliably. In tests even much stronger programs disagree here, so this move isn’t counted in your error rate.</p>` +
-    `<p class="nums">Rule of thumb: bring every checker home as fast as you can, crossing into your home board with as few wasted pips as possible, and keep a checker on a low point ready to bear off.</p><p class="nums">${probsLine(u.probs2)}.</p>`);
-  return 'go';
-}
 function judgePlay(an, ts) {
   const loss = Math.max(0, an.loss), sev = severity(loss);
-  if (loss >= 0.04 && gammonSaveUnclear(an, ts)) return judgeUnclear(an, ts, loss);
   addStat(loss, sev); S.lastJudge = { loss, sev };
   const um = E.fmtMove(ts.played), bm = E.fmtMove(an.best.steps);
   S.streakPrev = S.streak || 0;

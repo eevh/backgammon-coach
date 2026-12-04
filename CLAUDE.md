@@ -147,7 +147,7 @@ Bert thinking, open panels) never resume. Test hook: `window.__bg`.
 Coach and ratings
 - Move rating by equity loss: Best < 0.005, Good < 0.04, Inaccuracy < 0.08, Blunder otherwise.
 - Badge on the board's bar for the last move: Best blue with a star (one subtle pop, no pulsing), Good green,
-  Inaccuracy amber, Blunder red, "Hard to judge" grey. Hover or tap shows the played and stronger move.
+  Inaccuracy amber, Blunder red. Hover or tap shows the played and stronger move.
   The badge ignores the pointer during the human's move (it must not block bar checkers).
 - Best-move streak shown inside the badge from 2 in a row; personal record saved.
 - Blunder (and cube blunder) explanations open as a modal on top of the board. "Show stronger play" and the
@@ -155,8 +155,9 @@ Coach and ratings
 - Explanations come first from the roll-by-roll analysis ("after your play, Bert hits you with ..."), then
   rule-based "general principles". Only mention blocking points when an opponent checker is still behind them.
 - Score-aware: no gammon advice when a gammon can't change the match result; no doubling when one game wins it.
-- Racing to save a gammon with under 10% winning chances: never call a move a blunder; show "Hard to judge",
-  don't count it in stats or practice (the engine is unreliable there, see baseline).
+- Racing to save a gammon is coached like any other move. (Until 4 December 2026 it showed a grey "Hard to judge"
+  instead of Inaccuracy or Blunder and skipped stats and practice; dropped once rollouts showed the engine is
+  reliable there.)
 - Missed double: flagged once per game unless the cube changes.
 - Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.

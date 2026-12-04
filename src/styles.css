@@ -119,7 +119,6 @@ fieldset.seg{margin:0;min-width:0}
 .rating:hover .tip,.rating.open .tip,.rating:focus-visible .tip{display:block}
 .rating:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .rating.inaccuracy{background:#E3A23A;color:#2A1C14}
-.rating.unclear{background:#5E7A86;color:#fff}
 .rating.passive{pointer-events:none}
 .rating.passive .tip{display:none !important}
 .rating.blunder{background:#B4233A;color:#fff}
@@ -152,8 +151,6 @@ fieldset.seg{margin:0;min-width:0}
 .fb{border-left:4px solid var(--line);padding:2px 0 2px 13px}
 .fb.best,.fb.good{border-color:var(--good)}
 .fb.inaccuracy{border-color:var(--warn)}
-.fb.unclear{border-color:#5E7A86}
-.fb.unclear h3{color:#5E7A86}
 .fb.blunder{border-color:var(--bad)}
 .fb h3{font-family:var(--font-display);font-size:1.22rem;margin:0 0 4px;letter-spacing:-.01em}
 .fb.best h3,.fb.good h3{color:var(--good)} .fb.inaccuracy h3{color:var(--warn)} .fb.blunder h3{color:var(--bad)}
