@@ -29,6 +29,11 @@ STATE = """(() => { const S = window.__bg.S, d = document.getElementById('dialog
            banner: !document.getElementById('banner').hidden, game: S.match.game, score: S.match.score.slice(),
            dec: S.stats.dec }; })()"""
 
+# What a reload must bring back: the position at the start of the turn, its dice, the score, cube and move list.
+SNAP = """(() => { const S = window.__bg.S, g = S.g, t = S.ts;
+  return { ph: g.phase, P: Array.from(t ? t.start : g.P), dice: t ? t.dice : null, score: S.match.score.slice(), game: S.match.game,
+           len: S.match.length, cube: g.cube, owner: g.owner, dec: S.stats.dec, log: document.getElementById('log').children.length }; })()"""
+
 # Elements that must be fully visible (when shown) without scrolling the page.
 MAIN = {'board': '#board', 'status': '#status', 'roll': '#btnRoll', 'done': '#btnDone'}
 VISIBLE = """(sels) => { const out = {}; for (const [k, sel] of Object.entries(sels)) {
@@ -99,6 +104,15 @@ def run(name, opts, steps, level, seed):
                 page.locator('#banner button.primary').first.click(); continue
             if s['busy']:
                 page.wait_for_timeout(30); continue
+            if s['ph'] in ('preroll', 'move') and rng.random() < 0.03:   # reload: the match must carry on where it was
+                before = page.evaluate(SNAP)
+                page.reload()
+                page.wait_for_function("() => window.__bg && window.__bg.S.g && !window.__bg.S.busy")
+                after = page.evaluate(SNAP)
+                stats['reloads'] = stats.get('reloads', 0) + 1
+                if after != before:
+                    errors.append(f'reload changed the game: {before} -> {after}')
+                continue
             if s['ph'] in ('opening', 'preroll'):
                 dbl = page.locator('#btnDouble')
                 if dbl.is_visible() and dbl.is_enabled() and rng.random() < 0.1:
@@ -148,7 +162,7 @@ def run(name, opts, steps, level, seed):
         browser.close()
     ok = not errors and not stats['layout_problems']
     print(f"{'PASS' if ok else 'FAIL'}  {name}: {stats['moves']} moves, game {final['game']}, score {final['score']}, "
-          f"{final['dec']} decisions rated, {stats.get('right_clicks', 0)} right-clicks, "
+          f"{final['dec']} decisions rated, {stats.get('reloads', 0)} reloads, {stats.get('right_clicks', 0)} right-clicks, "
           f"die checked {stats.get('left_checks', 0)} left / {stats.get('right_checks', 0)} right, panels seen: {stats['panels']}")
     for e in errors[:10]:
         print('      error:', e)

@@ -407,6 +407,47 @@ function startGame() {
   S.ts = null; S.lastCpu = null; S.sel = null; S.dests = null; S.preview = null; S.rating = null; coachReset();
   logSep(`Game ${m.game}. Score ${m.score[0]}–${m.score[1]}${crawford ? ', Crawford game (no doubling)' : ''}`);
   updateScore(); render(); updateUI();
+  saveGame();
+}
+/* ---------- keep the match across page reloads ----------
+   The match is saved at calm moments: a game's start, the start of each turn, and after the player's roll (so a reload
+   can't reroll the dice). A reload goes back to the last of these; panels that were open (a blunder explanation, a
+   double) come back when the flow reaches them again. Practice never overwrites the saved match. */
+const GKEY = 'bgcoach.game';
+function saveGame(dice) {
+  if (S.practice || !S.match || !S.g) return;
+  try {
+    if (S.match.over) { localStorage.removeItem(GKEY); return; }
+    const g = Object.assign({}, S.g, { P: Array.from(S.g.P), opening: null });
+    const lc = S.lastCpu ? { P: Array.from(S.lastCpu.P), steps: S.lastCpu.steps } : null;
+    localStorage.setItem(GKEY, JSON.stringify({ v: 1, at: Date.now(), match: S.match, g, dice: dice || null, stats: S.stats, gstats: S.gstats,
+      lastCpu: lc, streak: S.streak || 0, log: $('log').innerHTML }));
+  } catch (e) { /* storage full or blocked: the match just won't survive a reload */ }
+}
+function restoreGame() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(GKEY)); } catch (e) { /* ignore */ }
+  if (!d || d.v !== 1 || !d.match || !d.g || !Array.isArray(d.g.P) || d.g.P.length !== 52 || d.match.over) return false;
+  try {
+    S.match = d.match; S.stats = Object.assign(newStats(), d.stats); S.gstats = Object.assign(newStats(), d.gstats);
+    S.g = Object.assign({}, d.g, { P: Int8Array.from(d.g.P) });
+    S.lastCpu = d.lastCpu ? { P: Int8Array.from(d.lastCpu.P), steps: d.lastCpu.steps } : null;
+    S.streak = d.streak || 0; S.ts = null; S.rating = null;
+    $('log').innerHTML = d.log || '';
+    lastHumanLi = [...$('log').children].find(li => !li.dataset.cube && li.querySelector('.who') && li.querySelector('.who').textContent === 'You' && li.querySelector('.dice').textContent) || null;
+    coachReset(); updateScore(); updateStats(); render(); updateUI();
+    const g = S.g, ph = g.phase, dice = d.dice;
+    if (ph === 'opening') { /* waiting for the opening roll */ }
+    else if (ph === 'preroll') beginHumanTurn();
+    else if (ph === 'move' && dice) startHumanMove(dice);
+    else if (ph === 'cpu' && dice) cpuPlay(dice);
+    else if (ph === 'cpu') cpuTurn();
+    else if (ph === 'over') startGame();
+    else throw new Error('phase ' + ph);
+    return true;
+  } catch (e) {
+    try { localStorage.removeItem(GKEY); } catch (e2) { /* ignore */ }
+    return false;
+  }
 }
 /* ---------- full screen ---------- */
 const FS_ON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
@@ -509,7 +550,7 @@ function updateUI() {
 /* ---------- human turn ---------- */
 function beginHumanTurn() {
   const g = S.g; g.turn = 0; g.phase = 'preroll'; S.ts = null; S.busy = false;
-  render(); updateUI();
+  render(); updateUI(); saveGame();
   if (canDouble(0)) cubeEval(g.P, ctxFor(0));   // start the coach's cube check now, so Roll doesn't wait for it
 }
 /* Probabilities for cube decisions, looking two rolls ahead (the roller's roll and the reply): on 2,800 test
@@ -569,7 +610,7 @@ function startHumanMove(dice) {
   S.ts = { start: g.P.slice(), dice, rem: dice[0] === dice[1] ? [dice[0], dice[0], dice[0], dice[0]] : [dice[0], dice[1]],
     maxUsed: list.maxUsed, finals: new Set(list.map(c => c.key)), cands: list, played: [], hist: [], memo: new Map() };
   S.sel = null; S.dests = null; $('hintSec').hidden = true;
-  render(); updateUI();
+  render(); updateUI(); saveGame(dice);
   if (list.maxUsed === 0) {
     status(`You rolled <b>${diceText(dice)}</b> but no checker can move.`, 1600);
     S.busy = true; updateUI();
@@ -1205,7 +1246,7 @@ async function onDouble() {
     g.cube *= 2; g.owner = 1;
     logLine(1, '', 'takes');
     toast(`Bert takes. The cube is on ${g.cube}.`);
-    S.busy = false; render(); updateUI();
+    S.busy = false; render(); updateUI(); saveGame();
     status(`Bert took. This game is now worth ${g.cube}. Roll the dice.`, 2500);
   } else {
     logLine(1, '', 'passes');
@@ -1263,7 +1304,7 @@ async function cpuMaybeResign() {
   const pts = n * c, what = n === 3 ? 'a backgammon' : n === 2 ? 'a gammon' : 'a single game';
   const ptxt = `${pts} point${pts > 1 ? 's' : ''}`;
   logLine(1, '', `offers to resign (${ptxt})`);
-  const v = await dialog({ inline: true, cls: 'good', title: 'Bert offers to resign', html: `<p>Bert has no realistic way left to win this game. He offers to concede ${what}, giving you ${ptxt}.</p><p class="nums">Accept to take the points now, or decline to keep playing for more.${extra} If you decline, he may offer again on a later turn.</p>`, buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
+  const v = await dialog({ board: true, cls: 'good', title: 'Bert offers to resign', html: `<p>Bert has no realistic way left to win this game. He offers to concede ${what}, giving you ${ptxt}.</p><p class="nums">Accept to take the points now, or decline to keep playing for more.${extra} If you decline, he may offer again on a later turn.</p>`, buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
   if (v === 'no') { logLine(0, '', 'decline'); status('You declined. Bert plays on.', 1800); return false; }
   logLine(0, '', 'accept');
   S.busy = false; endGame(0, pts, 'resign');
@@ -1271,7 +1312,7 @@ async function cpuMaybeResign() {
 }
 async function cpuTurn() {
   const g = S.g; if (g.phase === 'over') return;
-  g.turn = 1; g.phase = 'cpu'; S.busy = true; render(); updateUI();
+  g.turn = 1; g.phase = 'cpu'; S.busy = true; render(); updateUI(); saveGame();
   status('Bert is thinking…');
   await sleep(380);
   if (await cpuMaybeResign()) return;
@@ -1293,7 +1334,7 @@ async function cpuTurn() {
   await cpuPlay([a, b]);
 }
 async function cpuPlay(dice) {
-  const g = S.g; g.turn = 1; g.phase = 'cpu'; S.busy = true; updateUI();
+  const g = S.g; g.turn = 1; g.phase = 'cpu'; S.busy = true; updateUI(); saveGame(dice);
   status(`Bert rolled <b>${diceText(dice)}</b>…`);
   await nextFrame();
   const t0 = performance.now();
@@ -1344,8 +1385,9 @@ async function endGame(winner, pts, how) {
   status(winner === 0 ? 'You won the game.' : 'Bert won the game.');
   const over = m.score[winner] >= m.length;
   const st = S.stats, pr = st.dec ? st.loss / st.dec * 500 : 0;
+  if (over) m.over = true;
+  saveGame();   // a reload now goes on with the next game (or a new match)
   if (over) {
-    m.over = true;
     const rating = pr < 2.5 ? 'world-class' : pr < 5 ? 'expert' : pr < 8 ? 'advanced' : pr < 12 ? 'intermediate' : pr < 18 ? 'casual' : 'beginner';
     const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? `You beat Bert on ${LEVEL_NAMES[ST.level]}.` : `Bert took this one, playing on ${LEVEL_NAMES[ST.level]}.`} The last game ${how === 'resign' ? 'was resigned for' : `ended in ${kind} worth`} ${pts} point${pts > 1 ? 's' : ''}.</p>` + statsSummaryHTML('match');
     await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the match' : 'Bert won the match', html, buttons: [{ label: 'Play another match', value: 'new', primary: true }] });
@@ -1690,8 +1732,8 @@ function init() {
   });
   initDrawer();
   Calc.start();
-  newMatch();
+  if (!restoreGame()) newMatch();
 }
 init();
-window.__bg = { PRget: () => PR, Calc, S, E, ST, destinations, slotXY, pointX, G };
+window.__bg = { PRget: () => PR, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn };
 })();

@@ -174,10 +174,15 @@ functions through `Calc.call(name, args)`.
 Every await goes through `hold()`; starting a new match bumps `EPOCH` so in-flight flows (animations,
 Bert thinking, open panels) never resume. Test hook: `window.__bg`.
 
-**Saved in the browser** (localStorage): `bgcoach.settings`, `bgcoach.practice` (saved blunders and progress),
+**Saved in the browser** (localStorage): `bgcoach.game` (the match in progress, see below), `bgcoach.settings`, `bgcoach.practice` (saved blunders and progress),
 `bgcoach.stats` (all-time and per-day error rates, Best-streak record). Settings > Your progress exports all three
 as one JSON file (`{app: 'bgcoach', v: 1, settings, practice, stats}`) and imports it after a confirmation, replacing
 what the browser has; the current match goes on. The play-through checks the round trip on every viewport.
+The match in progress (`saveGame`/`restoreGame` in ui.js) is saved at calm moments only: a game's start, the start of each
+turn, after the player's roll (a reload can't reroll the dice), after Bert takes a double, and when a game ends. A reload
+goes back to the last of these and replays the flow from there (open panels come back when the flow reaches them; a
+half-played move starts over with the same dice). Practice never overwrites it; a finished match removes it. The
+play-through reloads at random moments and fails if the position, dice, score, cube or move list changes.
 
 ## Product decisions (keep these unless the owner asks otherwise)
 
@@ -209,7 +214,9 @@ Play and controls
 - Dice of the last roll stay visible until the next roll. Move list newest first.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; Bert may decline. Bert offers to resign when he can't win, conceding the
-  most likely result (never more than the human needs for the match); the human may decline and play on.
+  most likely result (never more than the human needs for the match); the human may decline and play on. His offer
+  opens as a modal on the board.
+- Reloading the page keeps the match in progress.
 - Practice: only blunders are saved, at most 15 per kind of mistake. The Practice button shows a dot, not a
   count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
   play is hidden unless the player chooses to see it (then the attempt doesn't count).
