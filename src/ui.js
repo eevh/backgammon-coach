@@ -510,6 +510,18 @@ function updateUI() {
 function beginHumanTurn() {
   const g = S.g; g.turn = 0; g.phase = 'preroll'; S.ts = null; S.busy = false;
   render(); updateUI();
+  if (canDouble(0)) cubeEval(g.P, ctxFor(0));   // start the coach's cube check now, so Roll doesn't wait for it
+}
+/* Probabilities for cube decisions, looking two rolls ahead (the roller's roll and the reply): on 2,800 test
+   positions this cut take errors against looking one roll ahead (tests/gnubg/eval_cube.cjs). Used by the coach and
+   by Perfect; the last result is kept, so the coach and Bert share one calculation per position. */
+const CUBE_DEPTH = 2;
+function cubeEval(P, ctx) {
+  const k = Array.from(P).join(',') + '|' + JSON.stringify(ctx);
+  if (S.cubePre && S.cubePre.k === k) return S.cubePre.p;
+  const p = Calc.call('evalBeforeRoll', [P, ctx, CUBE_DEPTH]);
+  S.cubePre = { k, p };
+  return p;
 }
 async function onRoll() {
   const g = S.g; if (!g || S.busy || S.preview) return;
@@ -965,7 +977,7 @@ function lvlOf(loss) { return loss >= 0.08 ? 'blunder' : 'inaccuracy'; }
 async function cubeVerdict(role, choice) {
   const g = S.g, c = g.cube, pl = n => plural(n, 'point');
   if (role === 'double') {
-    const ctx = ctxFor(0), pr = await Calc.call('evalBeforeRoll', [g.P, ctx, 1]), ca = E.cubeAnalysis(pr, ctx);
+    const ctx = ctxFor(0), pr = await cubeEval(g.P, ctx), ca = E.cubeAnalysis(pr, ctx);
     const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp), sl = scoreLine(ctx, 0);
     if (choice === 'double') {
       if (ca.action === 'double') return { ok: true, title: 'Right to double', text: ca.reason === 'cash' ? `Bert should pass: he wins only ${cpu} of the time and needs ${tp} to take.` : ca.reason === 'free' ? 'Doubling costs you nothing at this score.' : `You win ${you} of the time, enough to double, and Bert still has a take (he needs ${tp}).` };
@@ -979,7 +991,7 @@ async function cubeVerdict(role, choice) {
     const inside = ca.tp + ca.gap - ca.pT;
     return { ok: inside < 0.03, level: 'inaccuracy', title: inside < 0.03 ? 'Close decision' : 'A good moment to double', text: `You win ${you} of the time and Bert still has a take (he has ${cpu}, needs ${tp}). ${inside < 0.03 ? 'Rolling is fine here; doubling would also be reasonable.' : 'Doubling now makes it play on for higher stakes while you are the favourite.'} ${sl}` };
   }
-  const ctxD = ctxFor(1), pr = await Calc.call('evalBeforeRoll', [E.swap(g.P), ctxD, 1]), ca = E.cubeAnalysis(pr, ctxD);
+  const ctxD = ctxFor(1), pr = await cubeEval(E.swap(g.P), ctxD), ca = E.cubeAnalysis(pr, ctxD);
   const m = ca.takeMargin, loss = cubeLoss(m, ca), you = pct(ca.pT), tp = pct(ca.tp), sl = scoreLine(ctxFor(0), 0);
   if (choice === 'take') return m >= 0 || loss < 0.03 ? { ok: true, title: m >= 0 ? 'Right to take' : 'A close take', text: `You win ${you} of the time and need ${tp} to take at this score.` }
     : { ok: false, level: lvlOf(loss), title: 'This is a pass', text: `You win only ${you} of the time, but a take needs ${tp}. Passing loses ${pl(c)}; taking risks ${2 * c} or more. ${sl}` };
@@ -1130,7 +1142,7 @@ async function cubeFeedback(sev, title, text, buttons) {
 }
 async function coachNoDouble() {
   const ctx = ctxFor(0); await nextFrame();
-  const pr = await Calc.call('evalBeforeRoll', [S.g.P, ctx, 1]), ca = E.cubeAnalysis(pr, ctx);
+  const pr = await cubeEval(S.g.P, ctx), ca = E.cubeAnalysis(pr, ctx);
   if (ca.action !== 'double') return null;
   const ack = S.g.cube + '/' + S.g.owner;
   if (S.g.missedAck === ack) return null;
@@ -1162,7 +1174,7 @@ async function onDouble() {
   const g = S.g; if (!g || !canDouble(0) || S.busy || S.preview || g.phase !== 'preroll') return;
   S.busy = true; updateUI();
   const ctx = ctxFor(0); await nextFrame();
-  const pr = await Calc.call('evalBeforeRoll', [g.P, ctx, 1]), ca = E.cubeAnalysis(pr, ctx);
+  const pr = await cubeEval(g.P, ctx), ca = E.cubeAnalysis(pr, ctx);
   let level = 'good', loss = 0, title = 'Good double', text;
   const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp);
   if (ca.action === 'double') {
@@ -1185,7 +1197,8 @@ async function onDouble() {
     if (v === 'back') { removeStat(loss, level); S.busy = false; updateUI(); status('Double withdrawn. Roll when you are ready.', 2500); return; }
   }
   const L = E.LEVELS[ST.level];
-  const caC = E.cubeAnalysis(noisy(L.cubeDepth ? pr : E.evalBeforeRoll(g.P, ctx, 0), L.cubeNoise), ctx);
+  const prC = L.cubeDepth === CUBE_DEPTH ? pr : L.cubeDepth ? await Calc.call('evalBeforeRoll', [g.P, ctx, L.cubeDepth]) : E.evalBeforeRoll(g.P, ctx, 0);
+  const caC = E.cubeAnalysis(noisy(prC, L.cubeNoise), ctx);
   logLine(0, '', `double to ${g.cube * 2}`, markOf(level));
   status('You offer a double…'); await sleep(700);
   if (caC.shouldTake) {
@@ -1209,10 +1222,11 @@ function noisy(o, s) {
 }
 async function humanRespondToDouble() {
   const g = S.g, c = g.cube;
+  cubeEval(E.swap(g.P), ctxFor(1));   // the coach's verdict is computed while the player decides
   const v = await dialog({ inline: true, title: `Bert doubles to ${2 * c}`, html: `<p>If you pass, you give up this game and Bert scores ${c} point${c > 1 ? 's' : ''}. If you take, play continues for ${2 * c} points and you own the cube, so only you can double next.</p><p class="nums">${scoreLine(ctxFor(0), 0)}</p>`,
     buttons: [{ label: 'Pass', value: 'pass' }, { label: 'Take', value: 'take', primary: true }], noEsc: true });
   const ctxD = ctxFor(1); await nextFrame();
-  const pr = await Calc.call('evalBeforeRoll', [E.swap(g.P), ctxD, 1]), ca = E.cubeAnalysis(pr, ctxD);
+  const pr = await cubeEval(E.swap(g.P), ctxD), ca = E.cubeAnalysis(pr, ctxD);
   const m = ca.takeMargin, loss = cubeLoss(m, ca), you = pct(ca.pT), tp = pct(ca.tp);
   let level = 'good', title, text;
   if (v === 'take') {
@@ -1264,7 +1278,8 @@ async function cpuTurn() {
   if (canDouble(1)) {
     const ctx = ctxFor(1), L = E.LEVELS[ST.level];
     await nextFrame();
-    let pr = L.cubeDepth ? await Calc.call('evalBeforeRoll', [E.swap(g.P), ctx, 1]) : E.evalBeforeRoll(E.swap(g.P), ctx, 0); pr = noisy(pr, L.cubeNoise);
+    let pr = L.cubeDepth === CUBE_DEPTH ? await cubeEval(E.swap(g.P), ctx) : L.cubeDepth ? await Calc.call('evalBeforeRoll', [E.swap(g.P), ctx, L.cubeDepth]) : E.evalBeforeRoll(E.swap(g.P), ctx, 0);
+    pr = noisy(pr, L.cubeNoise);
     const ca = E.cubeAnalysis(pr, ctx);
     if (ca.action === 'double') {
       logLine(1, '', `doubles to ${g.cube * 2}`);

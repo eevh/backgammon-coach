@@ -126,5 +126,22 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
   check(ok && nearTooGood > 0, `cube windows and "too good" margin follow CONTACT_CUBE / RACE_CUBE (${n} cases, ${nearTooGood} within the margin)`);
 }
 
+// ---------- 6: cube evaluation two rolls ahead (coach and Perfect) ----------
+{
+  let P = E.startPos(), ok = true, n = 0, ms = 0;
+  const ctx = { myAway: 5, oppAway: 5, cube: 1, pc: false, centered: true, race: null };
+  for (let k = 0; k < 24; k++) {
+    P = E.swap(E.chooseMove(P, die(), die(), ctx, 'medium', rnd).pos);
+    if (P[26] === 15 || P[0] === 15) break;
+    if (k % 4) continue;
+    const t0 = Date.now(), o2 = E.evalBeforeRoll(P, ctx, 2); ms = Math.max(ms, Date.now() - t0);
+    const o1 = E.evalBeforeRoll(P, ctx, 1);
+    if (!(o2[0] >= 0 && o2[0] <= 1 && o2[1] <= o2[0] + 1e-9 && o2[3] <= 1 - o2[0] + 1e-9 && Math.abs(o2[0] - o1[0]) < 0.25)) ok = false;
+    n++;
+  }
+  check(ok && n > 2 && E.LEVELS.perfect.cubeDepth === 2 && E.LEVELS.hard.cubeDepth === 1,
+    `cube evaluation two rolls ahead gives sane probabilities (${n} positions, slowest ${ms} ms); Perfect uses it, Hard not`);
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
 process.exit(failures ? 1 : 0);

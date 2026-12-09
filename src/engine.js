@@ -315,7 +315,9 @@ function evalBeforeRoll(P, ctx, depth) {
   for (const [a, b, w] of ROLLS) {
     const cands = genMoves(P, a, b, false);
     let best = null, bm = -1;
-    for (const c of cands) { const pr = evalAfter(c.pos); const m = mwc(pr, ctx); if (m > bm) { bm = m; best = pr; } }
+    let bestPos = null;
+    for (const c of cands) { const pr = evalAfter(c.pos); const m = mwc(pr, ctx); if (m > bm) { bm = m; best = pr; bestPos = c.pos; } }
+    if (depth >= 2) best = evalAfter2(bestPos, ctx);   // also look at the opponent's reply to the chosen play
     for (let i = 0; i < 5; i++) acc[i] += w * best[i];
   }
   for (let i = 0; i < 5; i++) acc[i] /= 36;
@@ -327,7 +329,7 @@ const LEVELS = {
   easy: { noise: 0.32, ply: 0, cubeNoise: 0.10, cubeDepth: 0 },
   medium: { noise: 0.075, ply: 0, cubeNoise: 0.035, cubeDepth: 0 },
   hard: { noise: 0, ply: 0, cubeNoise: 0, cubeDepth: 1 },
-  perfect: { noise: 0, ply: 2, cubeNoise: 0, cubeDepth: 1 }
+  perfect: { noise: 0, ply: 2, cubeNoise: 0, cubeDepth: 2 }
 };
 function deepen(cands, ctx, n) {
   const top = cands.slice(0, n);

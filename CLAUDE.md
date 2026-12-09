@@ -111,25 +111,31 @@ Engine variants are switched with `setOpts` (see `tests/gnubg/variants.cjs`; ad-
 gnubg's Python interface leaks memory: a process dies after about 30 rollouts, so rollouts.cjs starts fresh processes
 in rounds of 15.
 
-**Cube decisions** (Hard, Perfect and the coach decide the cube the same way). Positions from Medium self-play at
-5- and 9-point match scores, cube centered or owned by the player on roll, kept when that player wins 60-95%:
+**Cube decisions.** The coach and Perfect evaluate cube decisions two rolls ahead (`evalBeforeRoll` depth 2), Hard
+one roll ahead. Positions from Medium self-play at 5- and 9-point match scores, cube centered or owned by the player on
+roll, kept when that player wins 60-95%:
 
 ```
 node tests/gnubg/make_cube_positions.cjs <contact|race> 200 [seed]     # -> cube_<category>[_s<seed>].json
 powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Script score_cube.py   # gnubg cubeful 1/2/3-ply
-node tests/gnubg/eval_cube.cjs contact,contact_s101,race,race_s101 [--ply=3] [--list] ['name:{"cc":{...}}']
+node tests/gnubg/eval_cube.cjs contact,contact_s101,race,race_s101 [--depth=1] [--ply=3] [--list] ['name:{"cc":{...}}']
 ```
 
-gnubg's cube verdicts are stable here (2- and 3-ply agree on 191-198 of 200), so it is a sound referee. Baseline from
-9 December 2026 (200 positions per set, seeds 7 / 101; error rate = average equity loss x 500, take decisions scored
-in every position):
+gnubg's cube verdicts are stable here (2- and 3-ply agree on 191-198 of 200), so it is a sound referee. score_cube.py
+also stores gnubg's cubeless 2-ply probabilities, to tell evaluation errors from cube-model errors. Baseline from
+9 December 2026 (seeds 7 and 101: 200 positions each, seed 202: 1000; error rate = average equity loss x 500, take
+decisions scored in every position), coach and Perfect (two rolls ahead) / Hard (one roll ahead):
 
-| Set | Double: wrong / error rate | Take: wrong / error rate |
+| Set | Double error rate, seeds 7 / 101 / 202 | Take error rate, seeds 7 / 101 / 202 |
 |---|---|---|
-| contact (seed 7 / 101) | 44 / 6.9, 48 / 9.0 | 14 / 5.3, 27 / 22.4 |
-| race (seed 7 / 101) | 10 / 2.8, 12 / 7.5 | 4 / 0.9, 12 / 10.8 |
+| contact, coach and Perfect | 5.7 / 10.8 / 10.3 | 2.8 / 16.3 / 17.1 |
+| contact, Hard | 6.9 / 9.0 / 11.3 | 5.3 / 22.4 / 18.7 |
+| race, coach and Perfect | 2.5 / 7.6 / 4.8 | 0.7 / 7.0 / 2.5 |
+| race, Hard | 2.8 / 7.5 / 6.2 | 0.9 / 10.8 / 4.0 |
 
-Before `CONTACT_CUBE` (9 December 2026) contact doubling was 13.8 / 18.8.
+Before `CONTACT_CUBE` contact doubling was 13.8 / 18.8 (seeds 7 / 101). With gnubg's own cubeless probabilities the
+same cube formulas make few take errors (contact 1.3 / 5.2 / 3.5): what is left is mostly error in the network's
+winning chances (about 0.045 off on average with contact, 0.007 in races), not in the take point.
 
 ## Architecture of the game
 
@@ -149,7 +155,9 @@ Before `CONTACT_CUBE` (9 December 2026) contact doubling was 13.8 / 18.8.
   Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
   which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances.
 - Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move; Perfect re-ranks the best
-  candidates one opponent roll ahead (2-ply) and uses the bear-off database.
+  candidates one opponent roll ahead (2-ply) and uses the bear-off database. For the cube (`cubeDepth`) Hard looks one
+  roll ahead, Perfect two (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when
+  the human's turn begins and when Bert doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
 - Coach analysis: `analyzePlay` (2-ply ranking), `rollDetail`/`rollStories` (which opponent rolls punish the
   played move), `explainMove` (rule-based "general principles").
 
@@ -209,9 +217,11 @@ Play and controls
   timing model fitted to gnubg 2-ply labels (both learned gnubg's noise), and skipping Perfect's 2-ply in races with
   gammon chances (better on seed 7, worse on 150 seed-101 positions). Next real step: rollout-labelled training data.
 - Bearing off against contact is noticeably weaker on Hard than Perfect.
-- Take decisions are uneven: fine on the seed-7 cube sets, but on seed 101 Bert passes too often (20 wrong passes with
-  contact, 12 in races). Fitting the take point (`live`) on one set made the other worse, so it was left at 0.8;
-  needs more positions, or a cubeful evaluation instead of the take-point factor.
+- Take decisions with contact are still the weakest cube decisions (error rate 16-17 on seeds 101 and 202), mostly
+  wrong passes. The cause is the network's winning chances, not the take formula (see the cube baseline). Tried and not
+  shipped: a different take point (`live` 0.7-0.9: better on two sets, worse on the third) and calibrating the win
+  chance against gnubg (removes the 2% optimism, but decisions got worse on two of three sets). Real fix: a better
+  network (see Ideas).
 - `make_positions.cjs` multiplies its random seed in plain doubles, which loses bits and repeats positions in large
   sets (the 300/500-position s202 sets have duplicates; the 40- and 150-position sets do not).
   make_cube_positions.cjs uses `Math.imul`; changing make_positions.cjs would change the baseline positions.

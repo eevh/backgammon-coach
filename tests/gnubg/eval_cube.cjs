@@ -1,10 +1,11 @@
 // Scores the engine's cube decisions against GNU Backgammon's (cube_oracle_<set>.json from score_cube.py), without
-// running gnubg. Hard, Perfect and the coach all decide the cube the same way (evalBeforeRoll one roll ahead, then
-// cubeAnalysis, with the bear-off database), so there is one engine verdict per position.
+// running gnubg. The coach and Perfect look two rolls ahead (evalBeforeRoll depth 2, then cubeAnalysis, with the
+// bear-off database); Hard looks one roll ahead (--depth=1).
 //
-// Run: node tools/build.mjs && node tests/gnubg/eval_cube.cjs <set,...> [--ply=2] [--list] [name:{"opt":value} ...]
+// Run: node tools/build.mjs && node tests/gnubg/eval_cube.cjs <set,...> [--ply=2] [--depth=2] [--list] [name:{"opt":value} ...]
 //   set:      cube_<set>.json, e.g. contact, race, contact_s101
 //   --ply:    which gnubg verdict to judge by (1, 2 or 3; default 2)
+//   --depth:  how far the engine looks ahead for its cube decision (1 = Hard, 2 = Perfect and the coach; default 2)
 //   --list:   print the costly mistakes
 //   name:{}:  extra engine variants, options passed to the engine through setOpts
 // Doubling: the error is the equity the roller gives up against gnubg's best of No double and Double (with the
@@ -17,6 +18,7 @@ const args = process.argv.slice(2);
 const sets = (args[0] || '').split(',').filter(Boolean);
 const ply = (args.find(a => a.startsWith('--ply=')) || '--ply=2').slice(6);
 const list = args.includes('--list');
+const depth = +(args.find(a => a.startsWith('--depth=')) || '--depth=2').slice(8);
 const variants = [['engine', {}]];
 for (const a of args.slice(1)) { const m = a.match(/^([\w.-]+):(\{.*\})$/); if (m) variants.push([m[1], JSON.parse(m[2])]); }
 
@@ -24,7 +26,7 @@ function engineCube(t) {
   const P = Int8Array.from(t.P), myAway = t.len - t.score[0], oppAway = t.len - t.score[1];
   const ctx = { myAway, oppAway, cube: t.cube, pc: myAway === 1 || oppAway === 1, centered: t.owner === -1, race: E.raceKind(P) };
   E.setExact(true);
-  try { const ca = E.cubeAnalysis(E.evalBeforeRoll(P, ctx, 1), ctx); return { double: ca.action === 'double', take: ca.shouldTake, ca }; }
+  try { const ca = E.cubeAnalysis(E.evalBeforeRoll(P, ctx, depth), ctx); return { double: ca.action === 'double', take: ca.shouldTake, ca }; }
   finally { E.setExact(false); }
 }
 const act = (nd, dEq) => dEq > nd ? 'double' : 'no double';
@@ -37,7 +39,7 @@ for (const set of sets) {
     const [n1, t1, p1] = O[i][a], [n2, t2, p2] = O[i][b];
     return act(n1, Math.min(t1, p1)) === act(n2, Math.min(t2, p2)) && (t1 <= p1) === (t2 <= p2);
   }).length;
-  console.log(`\n${set}: ${T.length} positions, judged by gnubg ${ply}-ply` +
+  console.log(`\n${set}: ${T.length} positions, engine looks ${depth} roll${depth > 1 ? 's' : ''} ahead, judged by gnubg ${ply}-ply` +
     `   (gnubg's own double+take verdicts agree: 1 vs 2 ply ${agree('1', '2')}/${T.length}, 2 vs 3 ply ${agree('2', '3')}/${T.length})`);
   const truth = T.map((t, i) => {
     const [nd, dt, dp] = O[i][ply], dEq = Math.min(dt, dp);
