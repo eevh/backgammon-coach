@@ -3,7 +3,8 @@
    index 0 = borne off, 1..24 points (moving toward 0), 25 = bar. */
 (function (root) {
 'use strict';
-const NIN = 201, NH = 80, NOUT = 5;
+const NBASE = 201, NFEAT = 8, NH = 80, NOUT = 5;
+let NIN = NBASE;   // 201, or 209 for a network trained with the prime/timing inputs (primeFeatures); read from the weights
 let W1 = null, B1 = null, W2 = null, B2 = null;
 
 function loadWeights(b64) {
@@ -13,6 +14,9 @@ function loadWeights(b64) {
     for (let i = 0; i < s.length; i++) bin[i] = s.charCodeAt(i);
   } else bin = new Uint8Array(Buffer.from(b64, 'base64'));
   const f = new Float32Array(bin.buffer, 0, bin.byteLength >> 2);
+  const nin = (f.length - NH - NOUT * NH - NOUT) / NH;
+  if (nin !== NBASE && nin !== NBASE + NFEAT) throw new Error('weights have ' + nin + ' inputs');
+  NIN = nin;
   let o = 0;
   W1 = f.slice(o, o += NIN * NH); B1 = f.slice(o, o += NH);
   W2 = f.slice(o, o += NOUT * NH); B2 = f.slice(o, o += NOUT);
@@ -125,8 +129,54 @@ function shotsApprox(P, tgt) {
   return cnt;
 }
 
-const X = new Float32Array(NIN), ACC = new Float64Array(NH), HID = new Float64Array(NH);
-function evalNet(P) {
+/* Prime and timing inputs, for each side (k = 0 the side that just played, 1 the side on roll), at X[201 + 4k ...]:
+   the longest run of made points with at least one enemy checker behind it (/6), the enemy checkers it holds (/3),
+   timing (pips the side can play without breaking that run, /60), and the escape rolls of the side's own rearmost
+   checker past the enemy's points within 12 pips (/36). Zero for runs shorter than 3. */
+function primeFeatures(P, X, at) {
+  for (let k = 0; k < 2; k++) {
+    const me = k * 26, op = 26 - me;
+    let best = 0, bestA = 0, held = 0;
+    let oppBack = P[op + 25] > 0 ? 0 : 25;   // the enemy's rearmost checker in my numbering (bar = 0)
+    if (oppBack) for (let j = 24; j >= 1; j--) if (P[op + j]) { oppBack = 25 - j; break; }
+    for (let i = 1; i <= 24;) {
+      if (P[me + i] < 2) { i++; continue; }
+      let j = i; while (j + 1 <= 24 && P[me + j + 1] >= 2) j++;
+      if (oppBack < i && j - i + 1 > best) { best = j - i + 1; bestA = i; }
+      i = j + 1;
+    }
+    let timing = 0;
+    if (best >= 3) {
+      held = P[op + 25]; for (let j = 1; j <= 24; j++) if (P[op + j] && 25 - j < bestA) held += P[op + j];
+      for (let i = 1; i <= 25; i++) {
+        let n = P[me + i]; if (i >= bestA && i < bestA + best) n -= 2;
+        if (n > 0) timing += n * (i - 1);
+      }
+    } else best = 0;
+    let back = 0; for (let i = 25; i >= 1; i--) if (P[me + i]) { back = i; break; }
+    const blk = m => m >= 1 && m <= 24 && P[op + 25 - m] >= 2;
+    let target = 0; for (let m = Math.max(1, back - 12); m < back; m++) if (blk(m)) { target = m; break; }
+    let esc = 36;
+    if (target) {
+      esc = 0;
+      for (let a = 1; a <= 6; a++) for (let b = a; b <= 6; b++) {
+        let ok = false;
+        if (a === b) { let m = back; for (let q = 0; q < 4; q++) { m -= a; if (m < 1 || blk(m)) break; if (m < target) { ok = true; break; } } }
+        else for (const [d1, d2] of [[a, b], [b, a]]) {
+          const m = back - d1; if (m < 1 || blk(m)) continue;
+          if (m < target) { ok = true; break; }
+          const t = m - d2; if (t >= 1 && !blk(t) && t < target) { ok = true; break; }
+        }
+        if (ok) esc += a === b ? 1 : 2;
+      }
+    }
+    X[at + 4 * k] = best / 6; X[at + 4 * k + 1] = held / 3; X[at + 4 * k + 2] = Math.min(timing, 120) / 60;
+    X[at + 4 * k + 3] = esc / 36;
+  }
+}
+const X = new Float32Array(NBASE + NFEAT), ACC = new Float64Array(NH), HID = new Float64Array(NH);
+/* the network's inputs for P (a position right after a play), into X; also used by the trainer (tools/train) */
+function encode(P, X, nin) {
   X.fill(0);
   for (let k = 0; k < 2; k++) {
     const off = k * 26, base = k * 98;
@@ -141,6 +191,11 @@ function evalNet(P) {
   }
   X[196] = shotsApprox(P, 0) / 36; X[197] = shotsApprox(P, 1) / 36;
   X[198] = pips(P, 0) / 100; X[199] = pips(P, 26) / 100; X[200] = contact(P) ? 1 : 0;
+  if ((nin || NIN) > NBASE) primeFeatures(P, X, NBASE);
+  return X;
+}
+function evalNet(P) {
+  encode(P, X);
   for (let j = 0; j < NH; j++) ACC[j] = B1[j];
   for (let i = 0; i < NIN; i++) {
     const v = X[i];
@@ -235,7 +290,7 @@ function calibrateGammons(o) {
 function evalAfter(P) {
   if (P[0] === 15) return outcome(P);
   const o = fixProbs(evalNet(P), P);
-  if (contact(P)) calibrateGammons(o); else setWin(o, raceWin(P));
+  if (contact(P)) { if (!OPTS.noGcal) calibrateGammons(o); } else setWin(o, raceWin(P));
   if (EXACT && BO && boHome(P, 0) && boHome(P, 26)) {
     const w = 1 - boWinOnRoll(boIdx(P, 26), boIdx(P, 0));
     const kw = o[0] > 1e-6 ? w / o[0] : 0, kl = o[0] < 1 - 1e-6 ? (1 - w) / (1 - o[0]) : 0;
@@ -874,7 +929,7 @@ function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
 /* distribution of the number of rolls to bear off (index n = P(exactly n rolls)) for a side with all checkers home */
 function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
-const api = { setOpts, getOpts, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
+const api = { setOpts, getOpts, encode, evalNet, primeFeatures, netInputs: () => NIN, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
   flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;

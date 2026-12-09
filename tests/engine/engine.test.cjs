@@ -173,5 +173,24 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
     `Hard matches Perfect bearing off against contact (${same}/${n}) and keeps its 0-ply play elsewhere (${otherSame}/${other})`);
 }
 
+// ---------- 8: network inputs: 209 (201 + prime/timing), weights with 201 inputs still load ----------
+{
+  const X = new Float32Array(209);
+  E.encode(E.startPos(), X, 209);
+  const startZero = Array.from(X.slice(201)).every(v => v === 0);
+  // a 6-point prime (points 4-9) with one enemy checker behind it on its 2-point (my point 23)
+  const P = new Int8Array(52);
+  for (let i = 4; i <= 9; i++) P[i] = 2; P[13] = 3;
+  P[26 + 23] = 1; P[26 + 6] = 14;
+  E.encode(P, X, 209);
+  const prime = X[201] === 1 && Math.abs(X[202] - 1 / 3) < 1e-6 && X[204] === 1;
+  const w201 = Buffer.alloc((201 * 80 + 80 + 5 * 80 + 5) * 4).toString('base64');
+  const cur = fs.readFileSync(path.join(root, 'build', 'weights.b64'), 'utf8');
+  E.loadWeights(w201); const n201 = E.netInputs();
+  E.loadWeights(cur);
+  check(E.netInputs() === 209 && n201 === 201 && startZero && prime,
+    `network has ${E.netInputs()} inputs, old 201-input weights load (${n201}), prime inputs (start ${startZero ? 'zero' : 'not zero'}, 6-prime ${prime ? 'seen' : 'missed'})`);
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
 process.exit(failures ? 1 : 0);

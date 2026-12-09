@@ -5,7 +5,8 @@
 const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..', '..');
 const E = require(path.join(root, 'build', 'engine.cjs'));
-E.loadWeights(fs.readFileSync(path.join(root, 'build', 'weights.b64'), 'utf8'));
+// BG_WEIGHTS=<file.b64>: score another network (e.g. one trained by tools/train/train.cjs) instead of the shipped one
+E.loadWeights(fs.readFileSync(process.env.BG_WEIGHTS || path.join(root, 'build', 'weights.b64'), 'utf8'));
 { const it = E.buildBearoff(); let r; do { r = it.next(); } while (!r.done); }
 
 const CTX = { myAway: 11, oppAway: 11, cube: 1, pc: false };   // same as make_positions.cjs; eval_variants --ctx changes it
