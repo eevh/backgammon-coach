@@ -109,5 +109,22 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
   check(done, `self-play game finishes on ${level} (${plies} moves, ${Date.now() - t0} ms)`);
 }
 
+// ---------- 5: cube settings: contact positions use CONTACT_CUBE, races RACE_CUBE ----------
+{
+  const C = E.CONTACT_CUBE, R = E.RACE_CUBE.race;
+  let ok = true, nearTooGood = 0, n = 0;
+  for (const race of [null, 'race']) for (const centered of [true, false]) for (let w = 0.55; w < 0.98; w += 0.03) for (const gw of [0, 0.15, 0.35]) {
+    const o = Float64Array.of(w, gw * w, 0, 0.05 * (1 - w), 0);
+    const ctx = { myAway: 7, oppAway: 7, cube: centered ? 1 : 2, pc: false, centered, race };
+    const ca = E.cubeAnalysis(o, ctx), rc = race ? R : C;
+    const gap = centered ? Math.min(rc.capC, rc.gapC * ca.tp) : Math.min(rc.capO, rc.gapO * ca.tp);
+    const tg = race ? 0 : C.tg;
+    if (Math.abs(ca.gap - gap) > 1e-12 || ca.tooGood !== (!ca.shouldTake && ca.ND + tg > ca.DP)) ok = false;
+    if (!race && !ca.shouldTake && ca.ND < ca.DP && ca.ND + tg > ca.DP) { nearTooGood++; if (ca.action !== 'nodouble' || ca.reason !== 'toogood') ok = false; }
+    n++;
+  }
+  check(ok && nearTooGood > 0, `cube windows and "too good" margin follow CONTACT_CUBE / RACE_CUBE (${n} cases, ${nearTooGood} within the margin)`);
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
 process.exit(failures ? 1 : 0);

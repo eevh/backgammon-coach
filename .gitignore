@@ -3,6 +3,7 @@
 tests/gnubg/positions_*.json
 tests/gnubg/oracle_*.json
 tests/gnubg/rollout_*.json
+tests/gnubg/cube_*.json
 
 # Python / Node
 __pycache__/

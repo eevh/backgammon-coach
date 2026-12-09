@@ -111,6 +111,26 @@ Engine variants are switched with `setOpts` (see `tests/gnubg/variants.cjs`; ad-
 gnubg's Python interface leaks memory: a process dies after about 30 rollouts, so rollouts.cjs starts fresh processes
 in rounds of 15.
 
+**Cube decisions** (Hard, Perfect and the coach decide the cube the same way). Positions from Medium self-play at
+5- and 9-point match scores, cube centered or owned by the player on roll, kept when that player wins 60-95%:
+
+```
+node tests/gnubg/make_cube_positions.cjs <contact|race> 200 [seed]     # -> cube_<category>[_s<seed>].json
+powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Script score_cube.py   # gnubg cubeful 1/2/3-ply
+node tests/gnubg/eval_cube.cjs contact,contact_s101,race,race_s101 [--ply=3] [--list] ['name:{"cc":{...}}']
+```
+
+gnubg's cube verdicts are stable here (2- and 3-ply agree on 191-198 of 200), so it is a sound referee. Baseline from
+9 December 2026 (200 positions per set, seeds 7 / 101; error rate = average equity loss x 500, take decisions scored
+in every position):
+
+| Set | Double: wrong / error rate | Take: wrong / error rate |
+|---|---|---|
+| contact (seed 7 / 101) | 44 / 6.9, 48 / 9.0 | 14 / 5.3, 27 / 22.4 |
+| race (seed 7 / 101) | 10 / 2.8, 12 / 7.5 | 4 / 0.9, 12 / 10.8 |
+
+Before `CONTACT_CUBE` (9 December 2026) contact doubling was 13.8 / 18.8.
+
 ## Architecture of the game
 
 **Engine** (`src/engine.js`, inlined as `<script id="bgEngineSrc">`, exported as `window.BGEngine`, and as a CommonJS module for Node):
@@ -125,7 +145,9 @@ in rounds of 15.
   opening book and reply book (GNU Backgammon rollouts), and the exact one-sided bear-off database
   (`buildBearoff`, 54,264 positions, built at page load) when both sides are bearing off.
 - Match equity: Kazaross-XG2 table plus post-Crawford values; all decisions use match winning chances (`mwc`).
-- Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE`.
+- Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE` (fitted to Tom
+  Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
+  which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances.
 - Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move; Perfect re-ranks the best
   candidates one opponent roll ahead (2-ply) and uses the bear-off database.
 - Coach analysis: `analyzePlay` (2-ply ranking), `rollDetail`/`rollStories` (which opponent rolls punish the
@@ -187,6 +209,12 @@ Play and controls
   timing model fitted to gnubg 2-ply labels (both learned gnubg's noise), and skipping Perfect's 2-ply in races with
   gammon chances (better on seed 7, worse on 150 seed-101 positions). Next real step: rollout-labelled training data.
 - Bearing off against contact is noticeably weaker on Hard than Perfect.
+- Take decisions are uneven: fine on the seed-7 cube sets, but on seed 101 Bert passes too often (20 wrong passes with
+  contact, 12 in races). Fitting the take point (`live`) on one set made the other worse, so it was left at 0.8;
+  needs more positions, or a cubeful evaluation instead of the take-point factor.
+- `make_positions.cjs` multiplies its random seed in plain doubles, which loses bits and repeats positions in large
+  sets (the 300/500-position s202 sets have duplicates; the 40- and 150-position sets do not).
+  make_cube_positions.cjs uses `Math.imul`; changing make_positions.cjs would change the baseline positions.
 - The original TD self-play trainer (C) was lost. The trained weights are in `src/weights.b64`; retraining needs a new
   trainer that reproduces the input encoding of `evalNet` exactly.
 - Saved progress lives in browser storage per web address: moving to a new host starts empty. An export/import

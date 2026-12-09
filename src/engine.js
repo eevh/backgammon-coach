@@ -479,11 +479,17 @@ function chooseMove(P, a, b, ctx, level, rng) {
    where the bear-off database is exact): the live-cube take-point factor and the doubling windows as a fraction
    of the take point (gapC centered cube, gapO owned cube). Fitted to the cubeful equities in Tom Keith's race
    database (bkgm.com/articles/CubeHandlingInRaces/); on held-out positions the equity lost to cube mistakes fell
-   from 97.6 to 60.0. Contact positions keep 0.8 and 0.5 / 0.4, capped at 0.10 / 0.08. */
+   from 97.6 to 60.0. */
 // The caps (window size at money-like scores, where the data comes from) keep scores with high take points
 // from getting windows the money-play data cannot vouch for.
 const RACE_CUBE = { race: { live: 0.79, gapC: 0.40, gapO: 0.25, capC: 0.085, capO: 0.055 },
   home: { live: 0.89, gapC: 0.45, gapO: 0.30, capC: 0.105, capO: 0.07 } };
+/* Cube settings for contact positions. tg: "too good" margin in match winning chances: play on for the gammon
+   instead of cashing when no double is worth at least DP - tg (the cubeless no-double value undervalues playing on,
+   which keeps cube access). Fitted to GNU Backgammon's cubeful 2-ply verdicts on 2 x 200 self-play positions at
+   5- and 9-point match scores (tests/gnubg/eval_cube.cjs), each set checked against the other: doubling errors fell
+   from 13.8 / 18.8 to 6.9 / 9.0. The take point (live 0.8) did not carry over between the sets, so it stays. */
+const CONTACT_CUBE = { live: 0.8, gapC: 0.10, gapO: 0.15, capC: 0.10, capO: 0.08, tg: 0.04 };
 /* 'home' if both sides have every checker in their home board, 'race' for other positions without contact, else null */
 function raceKind(P) {
   if (contact(P)) return null;
@@ -491,7 +497,7 @@ function raceKind(P) {
   return 'home';
 }
 function cubeAnalysis(o, ctx) {
-  const rc = ctx.race ? RACE_CUBE[ctx.race] : null;
+  const rc = ctx.race ? RACE_CUBE[ctx.race] : OPTS.cc || CONTACT_CUBE;
   const a = ctx.myAway, b = ctx.oppAway, c = ctx.cube, pc = ctx.pc, c2 = 2 * c;
   const mD = (x, y) => met(x, y, pc);
   const w = o[0], pT = 1 - w;
@@ -506,14 +512,13 @@ function cubeAnalysis(o, ctx) {
   let tpDead = (WT - LT) > 1e-9 ? (passT - LT) / (WT - LT) : 1;
   tpDead = Math.max(0, Math.min(1, tpDead));
   const live = b > c2;
-  const tp = live ? tpDead * (rc ? rc.live : 0.8) : tpDead;
+  const tp = live ? tpDead * rc.live : tpDead;
   const credit = (tpDead - tp) * (WT - LT);
   const DT = DTdead - credit;
   const takeMargin = pT - tp;
   const shouldTake = takeMargin >= 0;
-  const tooGood = !shouldTake && ND > DP;
-  const gap = rc ? (ctx.centered ? Math.min(rc.capC, rc.gapC * tp) : Math.min(rc.capO, rc.gapO * tp))
-    : ctx.centered ? Math.min(0.10, 0.5 * tp) : Math.min(0.08, 0.4 * tp);
+  const tooGood = !shouldTake && ND + (rc.tg || 0) > DP;
+  const gap = ctx.centered ? Math.min(rc.capC, rc.gapC * tp) : Math.min(rc.capO, rc.gapO * tp);
   let action = 'nodouble', reason;
   if (c >= a) reason = 'dead';
   else if (b <= c) { action = tooGood ? 'nodouble' : 'double'; reason = tooGood ? 'toogood' : 'free'; }
@@ -859,7 +864,7 @@ function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
 /* distribution of the number of rolls to bear off (index n = P(exactly n rolls)) for a side with all checkers home */
 function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
-const api = { setOpts, getOpts, raceG, boDist, boHome, RACE_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
+const api = { setOpts, getOpts, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
   flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;
