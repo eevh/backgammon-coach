@@ -1,5 +1,5 @@
-"""Rollouts of race positions (no contact) inside GNU Backgammon's Python, for judging gammon decisions in races,
-where gnubg's own n-ply evaluations swing too much to serve as a referee.
+"""Rollouts inside GNU Backgammon's Python, as a referee where gnubg's own n-ply evaluations swing too much (gammon
+decisions in races, prime and blitz positions). Handles contact: hits send checkers to the bar (index 25).
 
 Both sides play gnubg's best 0-ply move (findbestmove, as in gnubg's standard rollouts). A game stops early once
 gammons are settled (both sides have a checker off) or both sides are bearing off; gnubg's 0-ply race / bear-off
@@ -28,33 +28,38 @@ def home(s):
     return not any(s[7:26])
 
 
-def apply(s, mv):
-    """apply gnubg's move tuple (from, to, from, to, ...; unused = 0) to side s (own numbering, 0 = off)"""
-    s = s[:]
+def apply(s, o, mv):
+    """apply gnubg's move tuple (from, to, from, to, ...; unused = 0; from 25 = bar, to <= 0 = off) to side s (own
+    numbering: 0 = off, 25 = bar); a hit sends o's blot (o's point 25 - to) to o's bar. Returns (s, o)."""
+    s = s[:]; o = o[:]
     for i in range(0, len(mv) - 1, 2):
         f, t = mv[i], mv[i + 1]
         if f == 0 and t == 0:
             break
         s[f] -= 1
-        s[max(t, 0)] += 1
-    return s
+        t = max(t, 0)
+        s[t] += 1
+        if 1 <= t <= 24 and o[25 - t] == 1:
+            o[25 - t] = 0
+            o[25] += 1
+    return s, o
 
 
 def tup(s):
-    return tuple(s[1:25]) + (0,)
+    return tuple(s[1:26])   # gnubg: points 1..24, then the bar
 
 
 def result_points(loser):
     if loser[0] > 0:
         return 1
-    if any(loser[19:25]):
+    if any(loser[19:26]):   # still in the winner's home board or on the bar
         return 3
     return 2
 
 
 def rollout(Q, seed, trials):
     """equity etc. for the side that just played Q; the other side is on roll"""
-    me0 = list(Q[0:25]) + [0]; op0 = list(Q[26:51]) + [0]
+    me0 = list(Q[0:26]); op0 = list(Q[26:52])
     tot = tot2 = win = wg = lg = 0.0
     for t in range(trials):
         rng = random.Random(seed * 100003 + t)
@@ -64,7 +69,7 @@ def rollout(Q, seed, trials):
             s, o = sides[turn], sides[1 - turn]
             gnubg.command('set dice %d %d' % (rng.randint(1, 6), rng.randint(1, 6)))
             mv = gnubg.findbestmove((tup(o), tup(s)), CI, ECP)
-            s = apply(s, mv); sides[turn] = s
+            s, o = apply(s, o, mv); sides[turn] = s; sides[1 - turn] = o
             if s[0] == 15:
                 pts = result_points(o)
                 v, w = (pts, 1.0) if turn == 1 else (-pts, 0.0)

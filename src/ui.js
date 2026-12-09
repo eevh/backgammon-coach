@@ -260,7 +260,7 @@ function render() {
   $('rating').classList.toggle('passive', !!(S.g && S.g.phase === 'move'));
   const bmod = $('boardModal');
   if (bmod && !bmod.hidden) {
-    bmod.classList.toggle('peek', !!S.preview);
+    bmod.classList.toggle('peek', !!S.preview || !!S.peek);
     const pt = $('peekText');
     if (pt && S.preview) pt.textContent = S.preview.side === 0 ? (S.preview.label || 'Showing the stronger play.') : ($('pvNote') ? $('pvNote').textContent.replace(/ Click the roll again to hide it\.$/, '') : '');
   }
@@ -387,7 +387,7 @@ function abortFlows() {
   const d = $('dialog'); d.onclick = null; d.hidden = true;
   $('overlay').hidden = true; $('banner').hidden = true; $('controls').hidden = false; $('boardModal').hidden = true; $('boardModal').classList.remove('peek');
   if (S.practice) { S.practice = null; updatePracticeBtn(); }
-  Object.assign(S, { preview: null, busy: false, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
+  Object.assign(S, { preview: null, peek: false, busy: false, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
   statusLock = 0; $('board').style.cursor = '';
 }
 function newMatch() {
@@ -410,15 +410,18 @@ function startGame() {
   saveGame();
 }
 /* ---------- keep the match across page reloads ----------
-   The match is saved at calm moments: a game's start, the start of each turn, and after the player's roll (so a reload
-   can't reroll the dice). A reload goes back to the last of these; panels that were open (a blunder explanation, a
-   double) come back when the flow reaches them again. Practice never overwrites the saved match. */
+   The match is saved at calm moments (a game's start, the start of each turn, after the player's roll) and whenever a
+   decision is made, so a reload can't undo one: the player's finished move and its rating, Bert's double (a reload
+   asks the same question again), the player's take or pass. A reload goes back to the last of these and replays the
+   flow from there. Practice never overwrites the saved match.
+   Saved phases besides the game's own: 'cpu' (Bert to play), 'cpuDouble' (Bert has doubled, waiting for the answer),
+   'cpuPass' (the player passed: Bert wins the game). */
 const GKEY = 'bgcoach.game';
-function saveGame(dice) {
+function saveGame(dice, phase) {
   if (S.practice || !S.match || !S.g) return;
   try {
     if (S.match.over) { localStorage.removeItem(GKEY); return; }
-    const g = Object.assign({}, S.g, { P: Array.from(S.g.P), opening: null });
+    const g = Object.assign({}, S.g, { P: Array.from(S.g.P), opening: null }, phase ? { phase } : null);
     const lc = S.lastCpu ? { P: Array.from(S.lastCpu.P), steps: S.lastCpu.steps } : null;
     localStorage.setItem(GKEY, JSON.stringify({ v: 1, at: Date.now(), match: S.match, g, dice: dice || null, stats: S.stats, gstats: S.gstats,
       lastCpu: lc, streak: S.streak || 0, log: $('log').innerHTML }));
@@ -441,6 +444,8 @@ function restoreGame() {
     else if (ph === 'move' && dice) startHumanMove(dice);
     else if (ph === 'cpu' && dice) cpuPlay(dice);
     else if (ph === 'cpu') cpuTurn();
+    else if (ph === 'cpuDouble') cpuTurn('double');
+    else if (ph === 'cpuPass') endGame(1, g.cube, 'pass');
     else if (ph === 'over') startGame();
     else throw new Error('phase ' + ph);
     return true;
@@ -646,8 +651,11 @@ function canReach(Q, rem, need) {
   }
   ts.memo.set(mk, ok); return ok;
 }
+/* Points this checker can reach with one or more dice, each with the steps to get there. A point reached in several
+   ways that end differently (one order hits Bert's blot on the way, the other doesn't) is left out, so the player
+   decides by playing the dice one at a time; such points are listed in res.amb. */
 function destinations(src) {
-  const ts = S.ts, res = new Map(), need0 = ts.maxUsed - ts.played.length;
+  const ts = S.ts, res = new Map(), need0 = ts.maxUsed - ts.played.length, ends = new Map();
   const cost = st => { let h = 0, d = 0; st.forEach((s, i) => { if (s[2] && i < st.length - 1) h++; d += s[3]; }); return h * 100 + st.length * 10 + d * 0.01; };
   function dfs(Q, rem, cur, steps, need) {
     const tried = new Set();
@@ -657,12 +665,15 @@ function destinations(src) {
       const rem2 = removeOne(rem, d);
       if (!canReach(r.P, rem2, need - 1)) continue;
       const st = steps.concat([[cur, r.to, r.hit, d]]);
+      const ek = E.key(r.P); if (!ends.has(r.to)) ends.set(r.to, new Set()); ends.get(r.to).add(ek);
       const prev = res.get(r.to);
       if (!prev || cost(st) < cost(prev)) res.set(r.to, st);
       if (r.to > 0 && need - 1 > 0) dfs(r.P, rem2, r.to, st, need - 1);
     }
   }
   if (need0 > 0) dfs(S.g.P, ts.rem, src, [], need0);
+  res.amb = new Set();
+  for (const [to, ks] of ends) if (ks.size > 1) { res.delete(to); res.amb.add(to); }
   return res;
 }
 function selectSrc(src, quiet) {
@@ -700,6 +711,7 @@ async function finishHumanMove(forced) {
   const userKey = E.key(g.P);
   setLogText(lastHumanLi, E.fmtMove(ts.played));
   if (g.P[0] === 15) { S.busy = false; return bearoffWin(0); }
+  saveGame(null, 'cpu');   // the move is final: a reload goes on with Bert's turn
   if (forced || ts.cands.length <= 1) { coachReset(); S.rating = null; updateRating(); }
   if (!forced && ts.cands.length > 1) {
     status('Checking your move…'); await nextFrame();
@@ -723,7 +735,7 @@ function takeBack() {
   S.rating = null; S.streak = S.streakPrev || 0;
   setLogText(lastHumanLi, '', null);
   status(`Try again: find a stronger way to play <b>${diceText(ts.dice)}</b>.`, 4000);
-  render(); updateUI();
+  render(); updateUI(); saveGame(ts.dice);
   if (g.P[25] > 0) selectSrc(25, true);
 }
 
@@ -782,6 +794,7 @@ function judgePlay(an, ts) {
   if (sev === 'inaccuracy' || sev === 'blunder') { const gs = S.gstats || (S.gstats = newStats()); if (!gs.worst || loss > gs.worst.loss) gs.worst = { loss, um, bm }; }
   const mark = { best: ['✓', 'good', 'Best move'], good: ['✓', 'good', 'Good move'], inaccuracy: ['?', 'warn', 'Inaccuracy'], blunder: ['??', 'bad', 'Blunder'] }[sev];
   setLogText(lastHumanLi, um, mark);
+  saveGame(null, 'cpu');   // with its rating counted
   const u = an.user;
   if (sev === 'best') {
     coach('best', 'Best move', `<p><span class="mv">${esc(um)}</span> is the strongest play${an.count > 8 ? ` out of ${an.count} options` : ''}.</p><p class="nums">${probsLine(u.probs2)}.</p>`);
@@ -815,7 +828,7 @@ function savePractice() { try { localStorage.setItem(PKEY, JSON.stringify(PR)); 
 function snapCtx() { const m = S.match, g = S.g; return { length: m.length, score: m.score.slice(), crawfordDone: m.crawfordDone, crawford: !!g.crawford, cube: g.cube, owner: g.owner }; }
 function savePosition(rec) {
   if (S.practice || rec.sev !== 'blunder') return;   // only blunders are worth drilling
-  rec.ctx = snapCtx(); rec.P = Array.from(rec.P);
+  rec.ctx = Object.assign(snapCtx(), rec.ctxOverride); delete rec.ctxOverride; rec.P = Array.from(rec.P);
   const id = [rec.type, rec.role || '', rec.P.join(','), rec.dice ? rec.dice.slice().sort().join('') : '', rec.ctx.score.join('-'), rec.ctx.length, rec.ctx.cube, rec.ctx.owner].join('|');
   const ex = PR.items.find(it => it.id === id);
   if (ex) { Object.assign(ex, { your: rec.your, loss: rec.loss, sev: rec.sev, tag: rec.tag, streak: 0, due: PR.counter, at: Date.now() }); ex.wrong++; }
@@ -1264,9 +1277,15 @@ function noisy(o, s) {
 async function humanRespondToDouble() {
   const g = S.g, c = g.cube;
   cubeEval(E.swap(g.P), ctxFor(1));   // the coach's verdict is computed while the player decides
-  const v = await dialog({ inline: true, title: `Bert doubles to ${2 * c}`, html: `<p>If you pass, you give up this game and Bert scores ${c} point${c > 1 ? 's' : ''}. If you take, play continues for ${2 * c} points and you own the cube, so only you can double next.</p><p class="nums">${scoreLine(ctxFor(0), 0)}</p>`,
+  const v = await boardQuestion({ title: `Bert doubles to ${2 * c}`, html: `<p>If you pass, you give up this game and Bert scores ${c} point${c > 1 ? 's' : ''}. If you take, play continues for ${2 * c} points and you own the cube, so only you can double next.</p><p class="nums">${scoreLine(ctxFor(0), 0)}</p>` + PEEK_LINK + peekBar(`Bert doubles to ${2 * c}. Take or pass?`),
     buttons: [{ label: 'Pass', value: 'pass' }, { label: 'Take', value: 'take', primary: true }], noEsc: true });
-  const ctxD = ctxFor(1); await nextFrame();
+  const ctxD = ctxFor(1), ctx0 = ctxFor(0), owner0 = g.owner;
+  // the answer is final at once: a reload during the coach's verdict goes on from it
+  const li = logLine(0, '', v === 'take' ? 'take' : 'pass');
+  if (v === 'take') { g.cube *= 2; g.owner = 0; render(); }
+  const commit = () => saveGame(null, v === 'take' ? 'cpu' : 'cpuPass');
+  commit();
+  await nextFrame();
   const pr = await cubeEval(E.swap(g.P), ctxD), ca = E.cubeAnalysis(pr, ctxD);
   const m = ca.takeMargin, loss = cubeLoss(m, ca), you = pct(ca.pT), tp = pct(ca.tp);
   let level = 'good', title, text;
@@ -1275,19 +1294,21 @@ async function humanRespondToDouble() {
     else {
       level = levelOf(loss, 0.03); title = level === 'good' ? 'Close take' : 'Wrong take';
       const gRate = ca.gTt / Math.max(1e-6, 1 - ca.pT);
-      text = `You took with ${you} winning chances, but at this score a take needs at least ${tp}.${gRate > 0.2 && away(1) > 2 * c ? ` Bert also wins a gammon ${pct(ca.gTt)} of the time, which would now cost you ${4 * c} points.` : ''} Passing loses ${c} point${c > 1 ? 's' : ''}; taking risks ${2 * c} or more. ${scoreLine(ctxFor(0), 0)}`;
+      text = `You took with ${you} winning chances, but at this score a take needs at least ${tp}.${gRate > 0.2 && away(1) > 2 * c ? ` Bert also wins a gammon ${pct(ca.gTt)} of the time, which would now cost you ${4 * c} points.` : ''} Passing loses ${c} point${c > 1 ? 's' : ''}; taking risks ${2 * c} or more. ${scoreLine(ctx0, 0)}`;
     }
   } else if (m <= 0) { title = 'Good pass'; text = `You win only ${you} of the time and would need ${tp} to take.`; }
   else {
     level = levelOf(loss, 0.03); title = level === 'good' ? 'Close pass' : 'Wrong pass';
-    text = `You passed with ${you} winning chances, but at this score you need only ${tp} to take. Passing gives away ${c} point${c > 1 ? 's' : ''} for certain; taking keeps you in a game you win often enough, and you would own the cube. ${scoreLine(ctxFor(0), 0)}`;
+    text = `You passed with ${you} winning chances, but at this score you need only ${tp} to take. Passing gives away ${c} point${c > 1 ? 's' : ''} for certain; taking keeps you in a game you win often enough, and you would own the cube. ${scoreLine(ctx0, 0)}`;
   }
-  if (level === 'good') { addStat(0, 'good'); coach('good', title, `<p>${text}</p>`); }
+  setLogText(li, v === 'take' ? 'take' : 'pass', markOf(level));
+  if (level === 'good') { addStat(0, 'good'); coach('good', title, `<p>${text}</p>`); commit(); }
   else {
-    savePosition({ type: 'cube', role: 'take', P: g.P, your: v === 'take' ? 'took' : 'passed', loss, sev: level, tag: title });
+    savePosition({ type: 'cube', role: 'take', P: g.P, your: v === 'take' ? 'took' : 'passed', loss, sev: level, tag: title, ctxOverride: { cube: c, owner: owner0 } });
+    commit();
     await cubeFeedback({ level, loss }, title, text, [{ label: 'Got it', value: 'ok', primary: true }]);
   }
-  return { v, mark: markOf(level) };
+  return { v };
 }
 
 /* ---------- computer turn ---------- */
@@ -1304,34 +1325,42 @@ async function cpuMaybeResign() {
   const pts = n * c, what = n === 3 ? 'a backgammon' : n === 2 ? 'a gammon' : 'a single game';
   const ptxt = `${pts} point${pts > 1 ? 's' : ''}`;
   logLine(1, '', `offers to resign (${ptxt})`);
-  const v = await dialog({ board: true, cls: 'good', title: 'Bert offers to resign', html: `<p>Bert has no realistic way left to win this game. He offers to concede ${what}, giving you ${ptxt}.</p><p class="nums">Accept to take the points now, or decline to keep playing for more.${extra} If you decline, he may offer again on a later turn.</p>`, buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
+  const v = await boardQuestion({ cls: 'good', title: 'Bert offers to resign', html: `<p>Bert has no realistic way left to win this game. He offers to concede ${what}, giving you ${ptxt}.</p><p class="nums">Accept to take the points now, or decline to keep playing for more.${extra} If you decline, he may offer again on a later turn.</p>` + PEEK_LINK + peekBar(`Bert offers ${ptxt}. Accept?`), buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
   if (v === 'no') { logLine(0, '', 'decline'); status('You declined. Bert plays on.', 1800); return false; }
   logLine(0, '', 'accept');
   S.busy = false; endGame(0, pts, 'resign');
   return true;
 }
-async function cpuTurn() {
+async function cpuTurn(resume) {   // resume 'double': after a reload, Bert's double is waiting for the answer
   const g = S.g; if (g.phase === 'over') return;
-  g.turn = 1; g.phase = 'cpu'; S.busy = true; render(); updateUI(); saveGame();
-  status('Bert is thinking…');
-  await sleep(380);
-  if (await cpuMaybeResign()) return;
-  if (canDouble(1)) {
-    const ctx = ctxFor(1), L = E.LEVELS[ST.level];
-    await nextFrame();
-    let pr = L.cubeDepth === CUBE_DEPTH ? await cubeEval(E.swap(g.P), ctx) : L.cubeDepth ? await Calc.call('evalBeforeRoll', [E.swap(g.P), ctx, L.cubeDepth]) : E.evalBeforeRoll(E.swap(g.P), ctx, 0);
-    pr = noisy(pr, L.cubeNoise);
-    const ca = E.cubeAnalysis(pr, ctx);
-    if (ca.action === 'double') {
-      logLine(1, '', `doubles to ${g.cube * 2}`);
-      const r = await humanRespondToDouble();
-      if (r.v === 'pass') { logLine(0, '', 'pass', r.mark); S.busy = false; return endGame(1, g.cube, 'pass'); }
-      g.cube *= 2; g.owner = 0; logLine(0, '', 'take', r.mark); render();
+  g.turn = 1; g.phase = 'cpu'; S.busy = true; render(); updateUI();
+  if (resume === 'double') { if (await answerDouble()) return; }
+  else {
+    saveGame();
+    status('Bert is thinking…');
+    await sleep(380);
+    if (await cpuMaybeResign()) return;
+    if (canDouble(1)) {
+      const ctx = ctxFor(1), L = E.LEVELS[ST.level];
+      await nextFrame();
+      let pr = L.cubeDepth === CUBE_DEPTH ? await cubeEval(E.swap(g.P), ctx) : L.cubeDepth ? await Calc.call('evalBeforeRoll', [E.swap(g.P), ctx, L.cubeDepth]) : E.evalBeforeRoll(E.swap(g.P), ctx, 0);
+      pr = noisy(pr, L.cubeNoise);
+      const ca = E.cubeAnalysis(pr, ctx);
+      if (ca.action === 'double') {
+        logLine(1, '', `doubles to ${g.cube * 2}`);
+        saveGame(null, 'cpuDouble');   // a reload asks the same question again
+        if (await answerDouble()) return;
+      }
     }
   }
   const a = rollDie(), b = rollDie();
   await rollAnim(1, a, b);
   await cpuPlay([a, b]);
+}
+async function answerDouble() {   // true when the player passed and the game is over
+  const r = await humanRespondToDouble();
+  if (r.v === 'pass') { S.busy = false; endGame(1, S.g.cube, 'pass'); return true; }
+  render(); return false;
 }
 async function cpuPlay(dice) {
   const g = S.g; g.turn = 1; g.phase = 'cpu'; S.busy = true; updateUI(); saveGame(dice);
@@ -1443,6 +1472,18 @@ async function onHint() {
 let dlgResolve = null, dlgOpen = false;
 function unread() { setTimeout(() => { if (!dlgOpen && $('banner').hidden) $('controls').parentNode.classList.remove('reading'); }, 0); }
 function dialog(o) { return hold(dialog0(o)); }
+/* A question on the board (Bert doubles, Bert offers to resign) with a link that shrinks it to a bar under the board,
+   so the position can be studied before answering; the answer buttons stay visible. */
+const PEEK_LINK = '<p class="nums"><button type="button" class="linkbtn" data-peek>Look at the board</button></p>';
+function peekBar(text) { return `<div class="peekbar"><span>${esc(text)}</span><button type="button" class="linkbtn" data-unpeek>Back to the question</button></div>`; }
+async function boardQuestion(o) {
+  const p = dialog(Object.assign({ board: true }, o));
+  $('dialog').onclick = e => {
+    const t = e.target.closest ? e.target : null; if (!t) return;
+    if (t.closest('[data-peek]')) { S.peek = true; render(); } else if (t.closest('[data-unpeek]')) { S.peek = false; render(); }
+  };
+  try { return await p; } finally { $('dialog').onclick = null; S.peek = false; }
+}
 function dialog0({ title, html, buttons, cls, noEsc, inline, board }) {
   return new Promise(res => {
     const ov = $('overlay'), d = $('dialog'), bmod = $('boardModal');
@@ -1504,6 +1545,7 @@ function onDown(e) {
   if (g.phase !== 'move' || !S.ts) return;
   const t = targetOf(loc), P = g.P;
   if (S.sel != null && S.dests && t != null && S.dests.has(t)) { doHumanPath(S.dests.get(t), false); return; }
+  if (S.sel != null && S.dests && t != null && S.dests.amb && S.dests.amb.has(t) && !(g.P[t] > 0)) { toast('Play one die at a time here: the order decides whether you hit.'); return; }
   let src = null;
   if (t === 25 && P[25] > 0) src = 25; else if (t != null && t >= 1 && t <= 24 && P[t] > 0) src = t;
   if (src == null) { if (S.sel != null) clearSel(); return; }
@@ -1555,6 +1597,7 @@ function onUp(e) {
     S.ghost = null; S.hidden = []; S.hover = null;
     const [x, y] = svgPoint(e), t = targetOf(locate(x, y));
     if (t != null && S.dests && S.dests.has(t)) { doHumanPath(S.dests.get(t), true); return; }
+    if (t != null && S.dests && S.dests.amb && S.dests.amb.has(t)) toast('Play one die at a time here: the order decides whether you hit.');
     render(); return;
   }
   clickMove(d.src);
@@ -1735,5 +1778,5 @@ function init() {
   if (!restoreGame()) newMatch();
 }
 init();
-window.__bg = { PRget: () => PR, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn };
+window.__bg = { PRget: () => PR, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
 })();

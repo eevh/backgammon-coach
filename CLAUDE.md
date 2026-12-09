@@ -110,6 +110,13 @@ node tests/gnubg/rollouts.cjs <set> [N] [variants]              # roll out the p
 node tests/gnubg/eval_variants.cjs <set,...> hard,perfect --rollout   # score against the rollouts
 ```
 
+Variants also include `coach` (the play the coach calls best), `gnubg` (gnubg's 2-ply best) and `perfect-money` /
+`coach-money` (ignoring the score). `eval_variants.cjs ... --ctx='{"myAway":1,"oppAway":5,"pc":true}'` chooses and judges
+at a match score (by match winning chances from gnubg's probabilities). At 4-0 in a 5-point match (Crawford) the coach
+switches to the safe play in 5 of the 10 positions where gnubg does (score-blind: 2), so the score is used, though it
+still goes for gammons a bit too often there. rollout.py handles contact since 9 December 2026 (before, it dropped hit
+checkers: race rollouts were unaffected, contact rollouts from before then are invalid).
+
 Engine variants are switched with `setOpts` (see `tests/gnubg/variants.cjs`; ad-hoc `name=perfect:{"opt":value}`), and
 `BG_PICKS_ONLY=1 node tests/gnubg/rollouts.cjs <set> 999 a,b` rolls out only the plays where variants a and b differ.
 gnubg's Python interface leaks memory: a process dies after about 30 rollouts, so rollouts.cjs starts fresh processes
@@ -178,17 +185,18 @@ Bert thinking, open panels) never resume. Test hook: `window.__bg`.
 `bgcoach.stats` (all-time and per-day error rates, Best-streak record). Settings > Your progress exports all three
 as one JSON file (`{app: 'bgcoach', v: 1, settings, practice, stats}`) and imports it after a confirmation, replacing
 what the browser has; the current match goes on. The play-through checks the round trip on every viewport.
-The match in progress (`saveGame`/`restoreGame` in ui.js) is saved at calm moments only: a game's start, the start of each
-turn, after the player's roll (a reload can't reroll the dice), after Bert takes a double, and when a game ends. A reload
-goes back to the last of these and replays the flow from there (open panels come back when the flow reaches them; a
-half-played move starts over with the same dice). Practice never overwrites it; a finished match removes it. The
-play-through reloads at random moments and fails if the position, dice, score, cube or move list changes.
+The match in progress (`saveGame`/`restoreGame` in ui.js) is saved at calm moments (a game's start, the start of each
+turn, after the player's roll, so a reload can't reroll the dice) and whenever a decision is made, so a reload can't undo
+one: the player's finished move and its rating, Bert's double (a reload asks the same question again), the player's take
+or pass, Bert's take. A reload goes back to the last of these and replays the flow from there; a half-played move starts
+over with the same dice. Practice never overwrites it; a finished match removes it. The play-through reloads at random
+moments and during Bert's doubles and blunder explanations, and fails if a decision or the position changes.
 
 ## Product decisions (keep these unless the owner asks otherwise)
 
 Coach and ratings
 - Move rating by equity loss: Best < 0.005, Good < 0.04, Inaccuracy < 0.08, Blunder otherwise.
-- Badge on the board's bar for the last move: Best blue with a star (one subtle pop, no pulsing), Good green,
+- Badge on the board's bar for the last move: Best blue with a star (the coach's "Best move" uses the same blue) (one subtle pop, no pulsing), Good green,
   Inaccuracy amber, Blunder red. Hover or tap shows the played and stronger move.
   The badge ignores the pointer during the human's move (it must not block bar checkers).
 - Best-move streak shown inside the badge from 2 in a row; personal record saved.
@@ -207,6 +215,8 @@ Coach and ratings
 
 Play and controls
 - The computer is called Bert; use "he/his".
+- Moving one checker with both dice at once (drag or select-then-click) is offered only when the order doesn't
+  matter; when one order hits Bert on the way and the other doesn't, the player plays one die at a time.
 - A single click on a checker moves it by the higher die if legal, otherwise the other die. A right-click (mouse
   only; the board has no browser context menu) moves it by the lower die if legal, otherwise the other die.
   Dragging also works.
@@ -214,8 +224,9 @@ Play and controls
 - Dice of the last roll stay visible until the next roll. Move list newest first.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; Bert may decline. Bert offers to resign when he can't win, conceding the
-  most likely result (never more than the human needs for the match); the human may decline and play on. His offer
-  opens as a modal on the board.
+  most likely result (never more than the human needs for the match); the human may decline and play on.
+- Bert's double and his offer to resign open as a modal on the board, with "Look at the board" (shrinks it to a bar
+  under the board, answer buttons still there) so the position can be studied before answering.
 - Reloading the page keeps the match in progress.
 - Practice: only blunders are saved, at most 15 per kind of mistake. The Practice button shows a dot, not a
   count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
@@ -232,6 +243,12 @@ Play and controls
   plain races (see the rollout table). Tried and not shipped: a small gammon network fitted to gnubg 0-ply labels, a
   timing model fitted to gnubg 2-ply labels (both learned gnubg's noise), and skipping Perfect's 2-ply in races with
   gammon chances (better on seed 7, worse on 150 seed-101 positions). Next real step: rollout-labelled training data.
+- Prime positions are the weakest checker play (`make_positions.cjs prime`: a 5- or 6-point prime holding one or two of
+  Bert's checkers, short timing). Against gnubg 2-ply the coach scores 36/60 / 11.5 and 33/60 / 20.4 (seeds 7 / 101;
+  midgame 2.7); rollouts of the disputed plays side with gnubg in 39 of 51. It breaks the prime to stay safe where
+  keeping it and leaving shots is right, and doesn't hit a second checker in its home board to attack. Worse for
+  teaching: it rates gnubg's (correct) play a blunder in 13 and an inaccuracy in 7 of those 39 positions. Needs a
+  better network, so no coaching about keeping the prime yet.
 - Take decisions with contact are still the weakest cube decisions (error rate 16-17 on seeds 101 and 202), mostly
   wrong passes. The cause is the network's winning chances, not the take formula (see the cube baseline). Tried and not
   shipped: a different take point (`live` 0.7-0.9: better on two sets, worse on the third) and calibrating the win

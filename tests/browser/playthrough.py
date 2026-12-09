@@ -86,6 +86,20 @@ def run(name, opts, steps, level, seed):
                                  " return r.height > 0 && (r.bottom > innerHeight + 1 || r.top < -1); })()"):
                     stats['layout_problems'].add(f'buttons of "{t}" off screen')
                 bt = s['btns']
+                # a reload must not undo a decision: Bert's double is asked again, a rated move stays rated
+                if (t.startswith('Bert doubles') or t == 'That was a blunder') and rng.random() < 0.3:
+                    before = page.evaluate(SNAP)
+                    page.reload()
+                    page.wait_for_function("() => window.__bg && window.__bg.S.g && (!window.__bg.S.busy || document.getElementById('dialog').offsetParent)")
+                    page.wait_for_timeout(300)
+                    after = page.evaluate(SNAP); s2 = st()
+                    stats['decision_reloads'] = stats.get('decision_reloads', 0) + 1
+                    if t.startswith('Bert doubles'):
+                        if s2['title'] != t or after['cube'] != before['cube'] or after['P'] != before['P']:
+                            errors.append(f'reload during "{t}" lost the double: now "{s2["title"]}", cube {after["cube"]}')
+                    elif after['dec'] != before['dec'] or after['score'] != before['score']:
+                        errors.append(f'reload during "{t}" changed the rated decisions: {before["dec"]} -> {after["dec"]}')
+                    continue
                 if 'Show stronger play' in bt and rng.random() < 0.3:
                     page.locator('#dialog .acts button', has_text='Show stronger play').click()
                     page.wait_for_timeout(60)
@@ -162,7 +176,7 @@ def run(name, opts, steps, level, seed):
         browser.close()
     ok = not errors and not stats['layout_problems']
     print(f"{'PASS' if ok else 'FAIL'}  {name}: {stats['moves']} moves, game {final['game']}, score {final['score']}, "
-          f"{final['dec']} decisions rated, {stats.get('reloads', 0)} reloads, {stats.get('right_clicks', 0)} right-clicks, "
+          f"{final['dec']} decisions rated, {stats.get('reloads', 0)} + {stats.get('decision_reloads', 0)} reloads, {stats.get('right_clicks', 0)} right-clicks, "
           f"die checked {stats.get('left_checks', 0)} left / {stats.get('right_checks', 0)} right, panels seen: {stats['panels']}")
     for e in errors[:10]:
         print('      error:', e)
@@ -223,6 +237,36 @@ def progress_roundtrip(name, opts):
     return not errors
 
 
+def combined_move_check():
+    """Moving one checker with both dice at once is offered only when the order doesn't matter."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**VIEWPORTS['desktop'])
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"autoForced\":false}'); }")
+        page.reload(); page.wait_for_timeout(300)
+        res = page.evaluate("""(blot) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+            P[13] = 5; P[6] = 5; P[8] = 3; P[24] = 2;                       // mine
+            P[26 + 6] = 5; P[26 + 8] = 3; P[26 + 24] = 2; P[26 + 11] = 4;   // Bert's
+            if (blot) P[26 + 13] = 1; else P[26 + 11]++;                    // his blot on my 12-point, or not
+            S.g.P = P; S.g.phase = 'move'; S.g.dice = { side: 0, vals: [6, 1], used: [false, false] };
+            B.startHumanMove([6, 1]); const d = B.destinations(13);
+            return { six: d.has(6), amb: [...d.amb] }; }""", True)
+        if res['six'] or res['amb'] != [6]: errors.append(f'13/6 with a blot on the 12-point should need one die at a time: {res}')
+        page.reload(); page.wait_for_timeout(300)
+        res = page.evaluate("""() => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+            P[13] = 5; P[6] = 5; P[8] = 3; P[24] = 2; P[26 + 6] = 5; P[26 + 8] = 3; P[26 + 24] = 2; P[26 + 11] = 5;
+            S.g.P = P; S.g.phase = 'move'; S.g.dice = { side: 0, vals: [6, 1], used: [false, false] };
+            B.startHumanMove([6, 1]); const d = B.destinations(13); return { six: d.has(6), amb: [...d.amb] }; }""")
+        if not res['six'] or res['amb']: errors.append(f'13/6 without a blot should be one move: {res}')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: one checker with both dice only when the order doesn't matter")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--steps', type=int, default=600)
@@ -231,6 +275,6 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results = [combined_move_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

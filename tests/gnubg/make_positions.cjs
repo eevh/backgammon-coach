@@ -10,6 +10,8 @@
 //   gammon_save      race in which you have none off and are far behind (saving the gammon)
 //   gammon_win       race in which Bert has none off and you are far ahead (winning the gammon)
 //   midgame          positions reached in self-play between Medium players (contact play)
+//   prime            you hold a 5- or 6-point prime with one or two of Bert's checkers trapped behind it, and few
+//                    spare checkers (short timing): keep the prime, roll it forward, or leave a shot to recirculate
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..', '..');
@@ -62,6 +64,22 @@ function make() {
     for (let k = 0; k < 15; k++) P[26 + (rnd() < 0.6 ? ri(7, 16) : ri(1, 16))]++;
   } else if (cat === 'midgame') {
     return midgame();
+  } else if (cat === 'prime') {
+    const L = rnd() < 0.7 ? 6 : 5, p = ri(2, 13 - L);            // prime on my points p .. p+L-1
+    for (let i = p; i < p + L; i++) P[i] = 2;
+    let left = 15 - 2 * L;
+    const spare = ri(0, Math.min(2, left));                        // spares on the prime: little timing
+    for (let k = 0; k < spare; k++) P[ri(p, p + L - 1)]++;
+    left -= spare;
+    while (left-- > 0) { const r = rnd(); P[r < 0.4 && p > 2 ? ri(1, p - 1) : r < 0.75 ? ri(p + L, 18) : ri(19, 24)]++; }
+    const back = ri(1, 2), b1 = ri(1, p - 1);                      // Bert's trapped checkers, on my points below the prime
+    P[26 + 25 - b1] = back === 2 && rnd() < 0.5 ? 2 : 1;
+    if (back === 2 && P[26 + 25 - b1] === 1) { const b2 = ri(1, p - 1); P[26 + 25 - b2]++; }
+    for (let k = 0; k < 15 - back; k++) P[26 + (rnd() < 0.65 ? ri(1, 6) : ri(7, 12))]++;   // his home board and outfield
+    if (rnd() < 0.3) { const bar = 25; P[bar] = 1; let i = 24; while (i > 12 && !P[i]) i--; if (P[i]) P[i]--; else return null; }   // sometimes I'm on the bar
+    if (clash(P)) return null;
+    let n = 0; for (let i = 0; i <= 25; i++) n += P[i]; if (n !== 15) return null;
+    return P;
   } else throw new Error('unknown category ' + cat);
   if (clash(P)) return null;
   if (cat !== 'bearoff_contact' && furthest(P, 0) + furthest(P, 26) > 24) return null;   // keep races free of contact

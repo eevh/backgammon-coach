@@ -18,6 +18,7 @@ if (!set) { console.log('usage: node tests/gnubg/rollouts.cjs <set> [N] [variant
 const T = JSON.parse(fs.readFileSync(path.join(__dirname, `positions_${set}.json`), 'utf8'));
 const O = JSON.parse(fs.readFileSync(path.join(__dirname, `oracle_${set}.json`), 'utf8'));
 const N = Math.min(T.length, +(nArg || T.length));
+T.forEach((t, i) => { const o = O[i].map(r => r[0]); t.gnubg2 = t.cands[o.indexOf(Math.max(...o))].key; });   // variant "gnubg"
 const variants = (varArg || '').split(',').filter(Boolean);
 const PICKS_ONLY = !!process.env.BG_PICKS_ONLY;
 const PROCS = +(process.env.BG_PROCS || 6), TRIALS = +(process.env.BG_TRIALS || 324), PLIES = +(process.env.BG_PLIES || 0);

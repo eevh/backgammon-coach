@@ -1,7 +1,7 @@
 :root{
   --bg:#E2E8EA; --surface:#F6F8F8; --surface-2:#EAF0F1; --ink:#13222A; --muted:#51616A; --line:#C4CFD3;
   --primary:#1B4A5C; --primary-hover:#143A49; --on-primary:#F5FAFB;
-  --good:#22765B; --warn:#9A6208; --bad:#AE2139; --focus:#1C6FA0;
+  --good:#22765B; --best:#2468B8; --warn:#9A6208; --bad:#AE2139; --focus:#1C6FA0;
   --shadow:0 1px 2px rgba(19,34,42,.08), 0 10px 28px rgba(19,34,42,.10);
   --font-display:"Bricolage Grotesque","Avenir Next","Segoe UI",system-ui,sans-serif;
   --font-body:"Atkinson Hyperlegible","Segoe UI",system-ui,-apple-system,sans-serif;
@@ -14,7 +14,7 @@
   :root:not([data-theme="light"]){
     --bg:#0B171D; --surface:#12222A; --surface-2:#182C35; --ink:#E1E9EC; --muted:#93A5AD; --line:#28424D;
     --primary:#2A7189; --primary-hover:#33829D; --on-primary:#F4FAFC;
-    --good:#4DB792; --warn:#E2A945; --bad:#EA647D; --focus:#6DB9E6;
+    --good:#4DB792; --best:#6DB3F0; --warn:#E2A945; --bad:#EA647D; --focus:#6DB9E6;
     --shadow:0 1px 2px rgba(0,0,0,.35), 0 12px 32px rgba(0,0,0,.4);
     color-scheme:dark;
   }
@@ -22,7 +22,7 @@
 :root[data-theme="dark"]{
   --bg:#0B171D; --surface:#12222A; --surface-2:#182C35; --ink:#E1E9EC; --muted:#93A5AD; --line:#28424D;
   --primary:#2A7189; --primary-hover:#33829D; --on-primary:#F4FAFC;
-  --good:#4DB792; --warn:#E2A945; --bad:#EA647D; --focus:#6DB9E6;
+  --good:#4DB792; --best:#6DB3F0; --warn:#E2A945; --bad:#EA647D; --focus:#6DB9E6;
   --shadow:0 1px 2px rgba(0,0,0,.35), 0 12px 32px rgba(0,0,0,.4);
   color-scheme:dark;
 }
@@ -153,11 +153,12 @@ fieldset.seg{margin:0;min-width:0}
 .coach section + section{border-top:1px solid var(--line)}
 .coach h2{font-family:var(--font-display);font-size:1.12rem;letter-spacing:-.01em;margin:0 0 8px;font-weight:700}
 .fb{border-left:4px solid var(--line);padding:2px 0 2px 13px}
-.fb.best,.fb.good{border-color:var(--good)}
+.fb.good{border-color:var(--good)}
+.fb.best{border-color:var(--best)}
 .fb.inaccuracy{border-color:var(--warn)}
 .fb.blunder{border-color:var(--bad)}
 .fb h3{font-family:var(--font-display);font-size:1.22rem;margin:0 0 4px;letter-spacing:-.01em}
-.fb.best h3,.fb.good h3{color:var(--good)} .fb.inaccuracy h3{color:var(--warn)} .fb.blunder h3{color:var(--bad)}
+.fb.good h3{color:var(--good)} .fb.best h3{color:var(--best)} .fb.inaccuracy h3{color:var(--warn)} .fb.blunder h3{color:var(--bad)}
 .fb p{margin:.4em 0;max-width:62ch}
 .mv{font-family:var(--font-display);font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
 .nums{color:var(--muted);font-size:.92rem}
@@ -249,6 +250,8 @@ fieldset.seg{margin:0;min-width:0}
 .cmp .h{color:var(--muted);font-size:.82rem}
 .cmp .v{font-variant-numeric:tabular-nums}
 .acts{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:18px}
+/* a tall panel (match summary on a phone in landscape) scrolls, but its buttons stay in view */
+.dialog:not(.inline):not(.onboard) .acts{position:sticky;bottom:-18px;background:var(--surface);padding:10px 0 4px;margin-bottom:-4px}
 .form{display:grid;gap:14px;margin-top:8px}
 .form label.row{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .form select{padding:.4rem .6rem;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);min-height:40px}
