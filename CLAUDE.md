@@ -216,6 +216,8 @@ Play and controls
 - Phone landscape: board at full height, slim rail (score, status, buttons, "Coach & menu"), everything else in a
   drawer that swipes in from the right. Full-screen button (F key on desktop); iPhone Safari doesn't support it.
 - No layout jumps: fixed space under the board for panels, keep the user's scroll position.
+- Wide screens (over 1000 px): the board fills the game table as long as the board and the Roll/Done row fit the
+  window; the panel space below may run past the fold, and an opening panel scrolls its buttons into view.
 
 ## Known weaknesses and lost work
 

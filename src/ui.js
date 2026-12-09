@@ -1426,7 +1426,11 @@ function dialog0({ title, html, buttons, cls, noEsc, inline, board }) {
       const bw = $('boardWrap').getBoundingClientRect();
       if (bw.height < 430 && $('dock').getBoundingClientRect().top >= bw.bottom - 4) d.style.maxHeight = Math.round(bw.height + $('dock').getBoundingClientRect().height - 10) + 'px';
       if (bw.bottom < 60 || bw.top > innerHeight - 60) $('boardWrap').scrollIntoView({ block: 'nearest' });
-    } else if (!inline) ov.hidden = false; else { d.scrollTop = 0; const r = $('dock').getBoundingClientRect(); if (r.top > innerHeight - 80 || r.bottom < 80) $('dock').scrollIntoView({ block: 'nearest' }); }
+    } else if (!inline) ov.hidden = false; else {
+      d.scrollTop = 0; const r = $('dock').getBoundingClientRect(); if (r.top > innerHeight - 80 || r.bottom < 80) $('dock').scrollIntoView({ block: 'nearest' });
+      const ab = acts.getBoundingClientRect().bottom;   // the panel space can run past the fold: bring the buttons into view
+      if (ab > innerHeight && ab - innerHeight < r.height) scrollBy(0, ab - innerHeight + 12);
+    }
     const f = acts.querySelector('.primary') || acts.querySelector('button'); if (f) f.focus({ preventScroll: true });
   });
 }

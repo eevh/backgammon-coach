@@ -75,6 +75,11 @@ def run(name, opts, steps, level, seed):
                 stats['layout_problems'].add(f'{k}: {v}')
             if s['open']:
                 t = s['title']; stats['panels'][t] = stats['panels'].get(t, 0) + 1
+                # the panel's buttons must be on screen without scrolling (the panel space can reach past the fold)
+                if page.evaluate("(() => { const a = document.querySelector('#dialog .acts'), d = document.getElementById('drawer');"
+                                 " if (d && d.contains(a)) return false; const r = a.getBoundingClientRect();"
+                                 " return r.height > 0 && (r.bottom > innerHeight + 1 || r.top < -1); })()"):
+                    stats['layout_problems'].add(f'buttons of "{t}" off screen')
                 bt = s['btns']
                 if 'Show stronger play' in bt and rng.random() < 0.3:
                     page.locator('#dialog .acts button', has_text='Show stronger play').click()

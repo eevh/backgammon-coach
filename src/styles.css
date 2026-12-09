@@ -128,6 +128,10 @@ fieldset.seg{margin:0;min-width:0}
 @media (prefers-reduced-motion: reduce){.rating.pop{animation:none}}
 @supports (height:100dvh){.stage{max-width:min(100%,max(460px,calc((100dvh - 168px - var(--dock-h)) * 1.45)))}}
 @media (max-width:1000px){.stage{max-width:min(100%,max(460px,calc((100dvh - 120px - var(--dock-h)) * 1.45)))}}
+/* wide screens: the board fills the game table as long as the board and the Roll/Done row fit the window; the panel
+   space below may continue past the fold (the page scrolls to an open panel) */
+@media (min-width:1001px){.stage{max-width:min(100%,max(460px,calc((100vh - 232px) * 1.45)))}}
+@supports (height:100dvh){@media (min-width:1001px){.stage{max-width:min(100%,max(460px,calc((100dvh - 232px) * 1.45)))}}}
 .dock{height:var(--dock-h);margin-top:12px;display:flex;flex-direction:column}
 .dock > .controls,.dock > .banner{margin:0;flex:none}
 #board{display:block;width:100%;height:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;border-radius:clamp(10px,2vw,22px);box-shadow:var(--shadow)}
