@@ -479,15 +479,19 @@ function updateScore() {
   $('mLen').textContent = S.match.length; $('crTag').hidden = !(S.g && S.g.crawford);
   $('rsH').textContent = S.match.score[0]; $('rsC').textContent = S.match.score[1]; $('rsL').textContent = S.match.length; $('rsCr').hidden = !(S.g && S.g.crawford);
 }
-/* ---------- phone landscape: full-height board, slim rail, swipe-in drawer ---------- */
-const LAND = window.matchMedia ? matchMedia('(orientation: landscape) and (max-height: 520px)') : { matches: false };
+/* ---------- narrow screens and phone landscape: the page fits the window, so the level buttons, menu buttons and coach
+   go into a drawer that swipes in from the right ("Coach & menu"). Phone landscape also gets a slim rail beside the board. ---------- */
+const MQ = q => window.matchMedia ? matchMedia(q) : { matches: false };
+const LAND = MQ('(orientation: landscape) and (max-height: 520px)');
+const NARROW = MQ('(max-width: 1000px)');
 let landMode = false;
 function applyLayoutMode() {
-  const on = LAND.matches; if (on === landMode) return; landMode = on;
+  $('railTop').hidden = !LAND.matches;
+  const on = LAND.matches || NARROW.matches; if (on === landMode) return; landMode = on;
   const tools = document.querySelector('.tools'), coachEl = document.querySelector('aside.coach'), body = $('drawerBody');
   if (on) { body.appendChild(tools); body.appendChild(coachEl); }
   else { document.querySelector('header.top').appendChild(tools); document.querySelector('main.layout').appendChild(coachEl); closeDrawer(); }
-  $('drawer').classList.toggle('on', on); $('railTop').hidden = !on; $('btnDrawer').hidden = !on;
+  $('drawer').classList.toggle('on', on); $('btnDrawer').hidden = !on;
   if (S.g) { render(); updateUI(); }
 }
 function openDrawer() {
@@ -519,7 +523,7 @@ function initDrawer() {
     if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { if (from === 'edge' && dx < 0) openDrawer(); if (from === 'drawer' && dx > 0) closeDrawer(); }
     from = '';
   }, { passive: true });
-  if (LAND.addEventListener) LAND.addEventListener('change', applyLayoutMode); else if (LAND.addListener) LAND.addListener(applyLayoutMode);
+  for (const m of [LAND, NARROW]) { if (m.addEventListener) m.addEventListener('change', applyLayoutMode); else if (m.addListener) m.addListener(applyLayoutMode); }
   applyLayoutMode();
 }
 let statusLock = 0, statusT = 0;

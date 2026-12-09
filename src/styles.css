@@ -82,9 +82,7 @@ fieldset.seg{margin:0;min-width:0}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,370px);gap:22px;margin-top:16px;align-items:start}
 @media (max-width:1000px){.layout{grid-template-columns:1fr}}
 .table{min-width:0}
-:root{--dock-h:clamp(210px,31vh,330px)}
-@supports (height:100dvh){:root{--dock-h:clamp(210px,31dvh,330px)}}
-.stage{margin:0 auto;max-width:min(100%,max(460px,calc((100vh - 168px - var(--dock-h)) * 1.45)))}
+.stage{margin:0 auto}
 .boardWrap{position:relative;container-type:inline-size}
 .rating{position:absolute;left:47.7%;top:50%;transform:translate(-50%,-50%);font-family:var(--font-display);font-weight:700;font-size:13px;font-size:clamp(11px,1.9cqw,15px);line-height:1.25;padding:.18em .75em .22em;border-radius:999px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.45);border:1px solid rgba(0,0,0,.25);cursor:help;user-select:none;-webkit-user-select:none;z-index:2}
 .boardModal{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:2.5%;background:rgba(7,16,21,.5);border-radius:clamp(10px,2vw,22px)}
@@ -126,13 +124,7 @@ fieldset.seg{margin:0;min-width:0}
 .rating.pop{animation:ratingPop .35s ease-out}
 @keyframes ratingPop{0%{transform:translate(-50%,-50%) scale(.6);opacity:0}70%{transform:translate(-50%,-50%) scale(1.08);opacity:1}100%{transform:translate(-50%,-50%) scale(1)}}
 @media (prefers-reduced-motion: reduce){.rating.pop{animation:none}}
-@supports (height:100dvh){.stage{max-width:min(100%,max(460px,calc((100dvh - 168px - var(--dock-h)) * 1.45)))}}
-@media (max-width:1000px){.stage{max-width:min(100%,max(460px,calc((100dvh - 120px - var(--dock-h)) * 1.45)))}}
-/* wide screens: the board fills the game table as long as the board and the Roll/Done row fit the window; the panel
-   space below may continue past the fold (the page scrolls to an open panel) */
-@media (min-width:1001px){.stage{max-width:min(100%,max(460px,calc((100vh - 232px) * 1.45)))}}
-@supports (height:100dvh){@media (min-width:1001px){.stage{max-width:min(100%,max(460px,calc((100dvh - 232px) * 1.45)))}}}
-.dock{height:var(--dock-h);margin-top:12px;display:flex;flex-direction:column}
+.dock{margin-top:12px;display:flex;flex-direction:column}
 .dock > .controls,.dock > .banner{margin:0;flex:none}
 #board{display:block;width:100%;height:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;border-radius:clamp(10px,2vw,22px);box-shadow:var(--shadow)}
 #board text{font-family:var(--font-display)}
@@ -262,6 +254,35 @@ fieldset.seg{margin:0;min-width:0}
 .form .pbtns .btn{display:inline-flex;align-items:center}
 .big{font-family:var(--font-display);font-size:2.6rem;font-weight:700;line-height:1;letter-spacing:-.02em;margin:6px 0}
 @media (prefers-reduced-motion: reduce){.toast{transition:none}}
+/* The page fits the window and never scrolls. The game table is a size container: the board is as wide as the table
+   allows, but leaves room below it for the dock (status, buttons, practice panels), which takes the rest of the height;
+   panels scroll inside the dock. On wide screens the coach column scrolls inside itself; on narrow screens the level and
+   menu buttons and the coach go into the drawer ("Coach & menu" button under the dock). */
+.app{height:100vh;height:100dvh;display:flex;flex-direction:column;padding-bottom:14px}
+.top{flex:none}
+.layout{flex:1 1 auto;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+.table{display:flex;flex-direction:column;min-height:0;container-type:size;--dock-min:clamp(110px,16cqh,200px);--rail-h:0px}
+.stage{display:flex;flex-direction:column;width:100%;height:100%;min-height:0;
+  max-width:min(100%,max(260px,calc((100cqh - var(--dock-min) - var(--rail-h) - 12px) * 1.449)))}
+.boardWrap{flex:none}
+.dock{flex:1 1 auto;min-height:var(--dock-min);overflow:hidden}
+.dock > .controls{overflow:auto;min-height:0}
+.railBtn{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:10px}
+.layout > .coach{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.layout > .coach > section{flex:none}
+.layout > .coach > section:first-child{flex:1 1 0;min-height:110px;display:flex;flex-direction:column}
+.layout > .coach > section:last-child{flex:1 1 0;min-height:90px;display:flex;flex-direction:column}
+.layout > .coach #coachBody{height:auto;flex:1 1 auto;min-height:0}
+.layout > .coach #log{height:auto;max-height:none;flex:1 1 auto;min-height:0}
+.drawer #coachBody,.drawer #log{height:auto;max-height:none;overflow:visible}
+@media (max-width:1000px){
+  .table{--dock-min:clamp(120px,24cqh,260px);--rail-h:54px}
+  .layout{grid-template-columns:minmax(0,1fr)}
+}
+/* a panel in the dock (practice) gets more room: the board shrinks while it is open */
+.table:has(.dock.reading){--dock-min:clamp(220px,40cqh,380px)}
+@media (max-width:1000px) and (orientation:portrait){.drawer{width:min(400px,88vw)}}
+@media (max-width:640px){.brand{grid-column:1 / -1}}
 @media (max-width:640px){
   .app{padding-top:10px}
   .top{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:10px 6px}

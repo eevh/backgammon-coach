@@ -52,7 +52,7 @@ Run these after every change, and add tests for new behaviour.
 npm test                                                         # ~1 s: builds, then build checks + engine checks
 pip install playwright && python -m playwright install chromium  # once
 python tests/browser/playthrough.py                              # ~3 min; builds, plays build/backgammon.html; fails on
-                                                                 # any page error, external request, missing font or layout overflow
+                                                                 # any page error, external request, missing font, layout overflow or page scrolling
 ```
 
 Strength checks against GNU Backgammon (`brew install gnubg`, `apt install gnubg`, or gnubg.org on Windows):
@@ -255,11 +255,15 @@ Play and controls
 - Practice: only blunders are saved, at most 15 per kind of mistake. The Practice button shows a dot, not a
   count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
   play is hidden unless the player chooses to see it (then the attempt doesn't count).
-- Phone landscape: board at full height, slim rail (score, status, buttons, "Coach & menu"), everything else in a
-  drawer that swipes in from the right. Full-screen button (F key on desktop); iPhone Safari doesn't support it.
-- No layout jumps: fixed space under the board for panels, keep the user's scroll position.
-- Wide screens (over 1000 px): the board fills the game table as long as the board and the Roll/Done row fit the
-  window; the panel space below may run past the fold, and an opening panel scrolls its buttons into view.
+- The page never scrolls vertically (since 9 December 2026; the play-through fails if it does). The board is as large
+  as the window allows while leaving room below it for the dock (status, Roll/Done, practice panels); panels and the
+  coach column scroll inside themselves. While a practice panel is open the board shrinks to give it more room.
+- Wide screens (over 1000 px): header, then board and dock on the left, coach column (coach, stats, moves) on the right.
+- Narrow screens (1000 px or less, phones and tablets in portrait): header with title and score, board, dock, and a
+  "Coach & menu" button at the bottom; level, menu buttons and coach are in the drawer that swipes in from the right.
+- Phone landscape: board at full height, slim rail (score, status, buttons, "Coach & menu"), everything else in the
+  drawer. Full-screen button (F key on desktop); iPhone Safari doesn't support it.
+- No layout jumps: fixed space under the board for panels.
 
 ## Known weaknesses and lost work
 

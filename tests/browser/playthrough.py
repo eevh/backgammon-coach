@@ -3,7 +3,7 @@
 It clicks through everything a player can reach: rolling, moving checkers by click, right-click and drag
 (checking that a click uses the higher die and a right-click the lower), undo, doubling,
 taking and passing, blunder panels (including "Show stronger play" and "Take back"), game and match ends.
-It also checks that the board, score and main buttons stay on screen without scrolling at each viewport.
+It also checks that the board, score and main buttons stay on screen and that the page never scrolls, at each viewport.
 
 Setup once:  pip install playwright && python -m playwright install chromium
 Run:         python tests/browser/playthrough.py                 (desktop, phone portrait, phone landscape)
@@ -41,6 +41,7 @@ VISIBLE = """(sels) => { const out = {}; for (const [k, sel] of Object.entries(s
     const r = el.getBoundingClientRect();
     if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out[k] = 'off screen'; }
   if (document.documentElement.scrollWidth > innerWidth + 1) out.page = 'scrolls sideways';
+  if (document.documentElement.scrollHeight > innerHeight + 1) out.pageV = 'scrolls vertically';
   return out; }"""
 
 
