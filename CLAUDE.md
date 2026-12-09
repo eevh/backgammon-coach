@@ -175,7 +175,9 @@ Every await goes through `hold()`; starting a new match bumps `EPOCH` so in-flig
 Bert thinking, open panels) never resume. Test hook: `window.__bg`.
 
 **Saved in the browser** (localStorage): `bgcoach.settings`, `bgcoach.practice` (saved blunders and progress),
-`bgcoach.stats` (all-time and per-day error rates, Best-streak record).
+`bgcoach.stats` (all-time and per-day error rates, Best-streak record). Settings > Your progress exports all three
+as one JSON file (`{app: 'bgcoach', v: 1, settings, practice, stats}`) and imports it after a confirmation, replacing
+what the browser has; the current match goes on. The play-through checks the round trip on every viewport.
 
 ## Product decisions (keep these unless the owner asks otherwise)
 
@@ -232,13 +234,12 @@ Play and controls
   only skips repeats now (it stops early and says so when a seed runs out of new positions).
 - The original TD self-play trainer (C) was lost. The trained weights are in `src/weights.b64`; retraining needs a new
   trainer that reproduces the input encoding of `evalNet` exactly.
-- Saved progress lives in browser storage per web address: moving to a new host starts empty. An export/import
-  option in Settings would let the owner carry it over.
+- Saved progress lives in browser storage per web address: moving to a new host starts empty unless the player
+  exports it first (Settings > Your progress).
 
 ## Ideas for next steps
 
 - Retrain or extend the network on a real machine (more hidden units, rollout-labelled positions, separate
   race/contact nets), measuring every step with tests/gnubg.
 - Rollouts in a worker for close decisions on Perfect and for the coach.
-- Export/import of saved progress.
 - Host on GitHub Pages; optionally wrap as an Android app (WebView, built by GitHub Actions).

@@ -152,6 +152,58 @@ def run(name, opts, steps, level, seed):
     return ok
 
 
+def progress_roundtrip(name, opts):
+    """Settings > Export saves everything to a file; Import in an empty browser brings it all back."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(accept_downloads=True, **opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('request', lambda r: errors.append('external request: ' + r.url)
+                if r.url.split(':', 1)[0] not in ('file', 'data', 'blob') else None)
+        page.goto(PAGE)
+        saved = {
+            'bgcoach.settings': '{"speed":"off","level":"perfect","matchLength":7,"showPips":false}',
+            'bgcoach.practice': '{"v":1,"counter":3,"items":[{"id":"x","type":"move","sev":"blunder","tag":"t","P":[0],"wrong":2}]}',
+            'bgcoach.stats': '{"total":{"dec":40,"loss":1.2,"inacc":3,"blund":1},"days":{"2026-12-01":{"dec":40,"loss":1.2,"inacc":3,"blund":1}},"bestStreak":6}',
+        }
+        page.evaluate("s => { localStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }", saved)
+        page.reload(); page.wait_for_timeout(300)
+        settings = lambda: (page.click('#btnDrawer') if page.locator('#btnDrawer').is_visible() else None, page.click('#btnSet'))
+        settings()
+        wide = page.evaluate("document.getElementById('dialog').scrollWidth > document.getElementById('dialog').clientWidth + 1")
+        if wide: errors.append('settings panel scrolls sideways')
+        with page.expect_download() as dl:
+            page.click('#fExp')
+        f = dl.value.path()
+        page.locator('#dialog .acts button', has_text='Cancel').click()
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }")
+        page.reload(); page.wait_for_timeout(300)
+        settings()
+        page.set_input_files('#fImp', f)
+        page.locator('#cfBox button.primary', has_text='Replace').click()
+        page.wait_for_timeout(200)
+        got = page.evaluate("() => ({ open: document.getElementById('dialog').offsetParent !== null,"
+                            " s: JSON.parse(localStorage.getItem('bgcoach.settings')), p: JSON.parse(localStorage.getItem('bgcoach.practice')),"
+                            " t: JSON.parse(localStorage.getItem('bgcoach.stats')), lvl: document.querySelector('input[name=lvl]:checked').value })")
+        want_p, want_t = __import__('json').loads(saved['bgcoach.practice']), __import__('json').loads(saved['bgcoach.stats'])
+        if got['open']: errors.append('settings panel stayed open after import')
+        if got['p'] != want_p: errors.append(f"practice not restored: {got['p']}")
+        if got['t'] != want_t: errors.append(f"stats not restored: {got['t']}")
+        if (got['s'].get('level'), got['s'].get('matchLength'), got['s'].get('showPips'), got['lvl']) != ('perfect', 7, False, 'perfect'):
+            errors.append(f"settings not restored: {got['s']} (level button {got['lvl']})")
+        settings()   # a file that isn't ours is refused and changes nothing
+        bad = pathlib.Path(f).with_name('bad.json'); bad.write_text('{"hello": 1}')
+        page.set_input_files('#fImp', str(bad))
+        page.wait_for_timeout(200)
+        if page.evaluate("localStorage.getItem('bgcoach.practice')") is None: errors.append('a foreign file wiped the progress')
+        if 'isn’t a Backgammon Coach' not in page.locator('#toast').text_content(): errors.append('no message for a foreign file')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: export and import of saved progress")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--steps', type=int, default=600)
@@ -160,5 +212,6 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
+    results = [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

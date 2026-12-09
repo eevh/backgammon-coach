@@ -250,6 +250,9 @@ fieldset.seg{margin:0;min-width:0}
 .form select{padding:.4rem .6rem;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);min-height:40px}
 .form input[type=checkbox]{width:20px;height:20px;accent-color:var(--primary)}
 .form .hint{display:block;font-size:.84rem;color:var(--muted)}
+.form div.row{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.form .pbtns{display:flex;gap:8px;flex:none}
+.form .pbtns .btn{display:inline-flex;align-items:center}
 .big{font-family:var(--font-display);font-size:2.6rem;font-weight:700;line-height:1;letter-spacing:-.02em;margin:6px 0}
 @media (prefers-reduced-motion: reduce){.toast{transition:none}}
 @media (max-width:640px){

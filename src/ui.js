@@ -1551,11 +1551,18 @@ async function openSettings() {
     <label class="row"><span>Show Bert’s last move</span><input type="checkbox" id="fSl"${ST.showLast ? ' checked' : ''}></label>
     <label class="row"><span>Show pip counts</span><input type="checkbox" id="fPc"${ST.showPips ? ' checked' : ''}></label>
     <label class="row"><span>Show point numbers</span><input type="checkbox" id="fPn"${ST.showNumbers ? ' checked' : ''}></label>
+    <div class="row"><span>Your progress<span class="hint">Move saved positions, error rates and settings to another browser or device with a file.</span></span>
+      <span class="pbtns"><button type="button" class="btn" id="fExp">Export</button><label class="btn" id="fImpL">Import<input type="file" id="fImp" accept=".json,application/json" hidden></label><button type="button" hidden data-value="imported"></button></span></div>
   </div>`;
   const pending = {};
   const p = dialog({ title: 'Settings', html, buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'save', primary: true }] });
   const grab = () => { pending.len = +$('fLen').value; pending.al = $('fAl').value; pending.sp = $('fSp').value; pending.ad = $('fAd').checked; pending.af = $('fAf').checked; pending.sl = $('fSl').checked; pending.pc = $('fPc').checked; pending.pn = $('fPn').checked; };
   $('dialog').addEventListener('change', grab); grab();
+  $('fExp').onclick = exportProgress;
+  $('fImp').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (f && await importProgress(f)) $('dialog').querySelector('[data-value=imported]').click();   // close; the form shows old settings
+  };
   const v = await p;
   if (v !== 'save') return;
   const lenChanged = pending.len !== ST.matchLength;
@@ -1565,6 +1572,36 @@ async function openSettings() {
     const w = await dialog({ title: 'Start a new match?', html: `<p>The new length of ${ST.matchLength} point${ST.matchLength > 1 ? 's' : ''} applies to the next match.</p>`, buttons: [{ label: 'Later', value: 'no' }, { label: 'Start new match', value: 'yes', primary: true }] });
     if (w === 'yes') newMatch();
   }
+}
+/* ---------- export / import of everything saved in the browser ---------- */
+function exportProgress() {
+  const data = { app: 'bgcoach', v: 1, exported: new Date().toISOString(), settings: ST, practice: PR, stats: LSTATS };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = `backgammon-coach-progress-${dayKey(Date.now())}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast('Progress exported.');
+}
+function progressSummary(pr, ls) {
+  const n = pr.items.length, d = ls.total.dec;
+  return `${n} saved position${n === 1 ? '' : 's'} and ${d} rated decision${d === 1 ? '' : 's'}`;
+}
+async function importProgress(file) {
+  let d = null;
+  try { d = JSON.parse(await file.text()); } catch (e) { /* not JSON */ }
+  const ok = d && d.app === 'bgcoach' && d.practice && Array.isArray(d.practice.items) && d.stats && d.stats.total && d.stats.days &&
+    typeof d.stats.total.dec === 'number' && d.settings && typeof d.settings === 'object';
+  if (!ok) { toast('That file isn’t a Backgammon Coach progress file.'); return false; }
+  const when = d.exported ? ` (exported ${new Date(d.exported).toLocaleDateString()})` : '';
+  if (!await confirmBox('Replace your saved progress?', `The file${when} has ${progressSummary(d.practice, d.stats)}. It replaces what this browser has saved now: ${progressSummary(PR, LSTATS)}. The current match goes on.`, 'Replace', 'Cancel')) return false;
+  PR = Object.assign({ v: 1, counter: 0 }, d.practice); savePractice();
+  LSTATS = { total: Object.assign(newStats(), d.stats.total), days: d.stats.days }; if (d.stats.bestStreak) LSTATS.bestStreak = d.stats.bestStreak; saveLStats();
+  Object.assign(ST, DEF, d.settings); if (!LEVEL_NAMES[ST.level]) ST.level = DEF.level;
+  saveJSON('bgcoach.settings', ST);   // a new match length applies from the next match, as in Settings
+  document.querySelectorAll('input[name=lvl]').forEach(r => { r.checked = r.value === ST.level; });
+  updatePracticeBtn(); render(); updateUI();
+  toast('Progress imported.');
+  return true;
 }
 async function onResign() {
   const g = S.g; if (!g) return;
