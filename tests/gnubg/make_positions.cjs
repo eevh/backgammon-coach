@@ -69,14 +69,19 @@ function make() {
 }
 
 const ctx = { myAway: 11, oppAway: 11, cube: 1, pc: false };   // long match: close to money play, which GNU Backgammon scores
-const out = [];
+const out = [], seen = new Set();
+let tries = 0;
 while (out.length < N) {
+  // the seed arithmetic below loses bits in plain doubles and can cycle; skip repeats (the baseline sets have none)
+  if (++tries > 200 * N) { console.log(`only ${out.length} different positions with this seed; try another seed`); break; }
   const P = make(); if (!P) continue;
   const a = ri(1, 6), b = ri(1, 6);
+  const sk = P.join(',') + '|' + a + b; if (seen.has(sk)) continue;
   const cands = E.genMoves(P, a, b, true);
   if (cands.length < 2 || cands.some(c => c.pos[0] === 15)) continue;
   E.setExact(false); const hard = E.chooseMove(P, a, b, ctx, 'hard', rnd).key;
   E.setExact(true); const perfect = E.chooseMove(P, a, b, ctx, 'perfect', rnd).key; E.setExact(false);
+  seen.add(sk);
   out.push({ P: Array.from(P), dice: [a, b], hard, perfect,
     cands: cands.map(c => ({ key: c.key, move: E.fmtMove(c.steps), Q: Array.from(c.pos) })) });
 }

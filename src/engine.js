@@ -93,6 +93,11 @@ function contact(P) {
   for (let i = 25; i >= 1; i--) if (P[26 + i]) { ho = i; break; }
   return hm + ho > 25;
 }
+/* bearing off (every checker of the side to move in its home board or off) while the opponent still has contact */
+function bearoffContact(P) {
+  for (let i = 7; i <= 25; i++) if (P[i]) return false;
+  return contact(P);
+}
 function hitRoll(P, mo, src, a, b) {
   for (let k = 0; k < src.length; k++) {
     const s = src[k];
@@ -328,7 +333,9 @@ function gauss(rng) { let u = 0, v = 0; while (u === 0) u = rng(); while (v === 
 const LEVELS = {
   easy: { noise: 0.32, ply: 0, cubeNoise: 0.10, cubeDepth: 0 },
   medium: { noise: 0.075, ply: 0, cubeNoise: 0.035, cubeDepth: 0 },
-  hard: { noise: 0, ply: 0, cubeNoise: 0, cubeDepth: 1 },
+  // deepBoc: Hard looks one roll ahead (like Perfect) when bearing off against contact, where 0-ply is weak
+  // (gnubg error rate 14.5 -> 3.4 and 12.1 -> 8.7 on the bearoff_contact sets, seeds 7 and 101)
+  hard: { noise: 0, ply: 0, cubeNoise: 0, cubeDepth: 1, deepBoc: true },
   perfect: { noise: 0, ply: 2, cubeNoise: 0, cubeDepth: 2 }
 };
 function deepen(cands, ctx, n) {
@@ -461,7 +468,8 @@ function chooseMove(P, a, b, ctx, level, rng) {
   const book = bookCandidates(P, a, b, ctx);
   const cands = book || evalCandidates(P, a, b, ctx);
   if (cands.length === 1) return cands[0];
-  if (L.ply === 2 && !book) {
+  const deep = L.ply === 2 || (L.deepBoc && OPTS.deepBoc !== false && bearoffContact(P));
+  if (deep && !book) {
     const sc = emgScale(ctx);
     let n = 0; while (n < cands.length && n < 8 && (n < 4 || (cands[0].mwc - cands[n].mwc) * sc < 0.12)) n++;
     return deepen(cands, ctx, Math.max(2, n))[0];
@@ -866,7 +874,7 @@ function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
 /* distribution of the number of rolls to bear off (index n = P(exactly n rolls)) for a side with all checkers home */
 function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
-const api = { setOpts, getOpts, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
+const api = { setOpts, getOpts, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
   flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;

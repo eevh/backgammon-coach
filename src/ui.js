@@ -1297,7 +1297,9 @@ async function cpuPlay(dice) {
   status(`Bert rolled <b>${diceText(dice)}</b>…`);
   await nextFrame();
   const t0 = performance.now();
-  const Pc = E.swap(g.P), m = ST.level === 'perfect' ? await Calc.call('chooseMove', [Pc, dice[0], dice[1], ctxFor(1), 'perfect', null]) : E.chooseMove(Pc, dice[0], dice[1], ctxFor(1), ST.level, rng);
+  const Pc = E.swap(g.P), L = E.LEVELS[ST.level];
+  const searches = ST.level === 'perfect' || (L.deepBoc && E.bearoffContact(Pc));   // look-ahead runs in the worker
+  const m = searches ? await Calc.call('chooseMove', [Pc, dice[0], dice[1], ctxFor(1), ST.level, null]) : E.chooseMove(Pc, dice[0], dice[1], ctxFor(1), ST.level, rng);
   const wait = 420 - (performance.now() - t0); if (wait > 0) await sleep(wait);
   const before = g.P.slice();
   if (!m.steps.length) { logLine(1, diceText(dice), 'cannot move'); status(`Bert rolled <b>${diceText(dice)}</b> and can’t move.`, 1400); await sleep(1300); }

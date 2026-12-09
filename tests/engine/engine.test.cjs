@@ -143,5 +143,35 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
     `cube evaluation two rolls ahead gives sane probabilities (${n} positions, slowest ${ms} ms); Perfect uses it, Hard not`);
 }
 
+// ---------- 7: Hard looks one roll ahead when bearing off against contact (like Perfect), nowhere else ----------
+{
+  const ctx = { myAway: 11, oppAway: 11, cube: 1, pc: false };
+  let same = 0, n = 0, other = 0, otherSame = 0, tries = 0;
+  E.setExact(false);
+  while (n < 20 && ++tries < 5000) {
+    const P = new Int8Array(52);
+    const mine = 4 + Math.floor(rnd() * 12); for (let k = 0; k < mine; k++) P[1 + Math.floor(rnd() * 6)]++; P[0] = 15 - mine;
+    P[26 + 19 + Math.floor(rnd() * 6)] = 1; for (let k = 0; k < 14; k++) P[26 + 1 + Math.floor(rnd() * 12)]++;
+    let clash = false; for (let i = 1; i <= 24; i++) if (P[i] && P[26 + 25 - i]) clash = true;
+    if (clash || !E.bearoffContact(P)) continue;
+    const a = die(), b = die();
+    if (E.genMoves(P, a, b, true).length < 3) continue;
+    n++; if (E.chooseMove(P, a, b, ctx, 'hard', rnd).key === E.chooseMove(P, a, b, ctx, 'perfect', rnd).key) same++;
+  }
+  let Q = E.startPos();   // self-play positions that are not bearing off against contact: Hard plays as before
+  for (let k = 0; k < 60 && other < 30; k++) {
+    const a = die(), b = die(), m = E.chooseMove(Q, a, b, ctx, 'medium', rnd);
+    if (k > 4 && !E.bearoffContact(Q)) {
+      other++;
+      const now = E.chooseMove(Q, a, b, ctx, 'hard', rnd).key;
+      E.setOpts({ deepBoc: false }); const before = E.chooseMove(Q, a, b, ctx, 'hard', rnd).key; E.setOpts({});
+      if (now === before) otherSame++;
+    }
+    Q = m.pos[0] === 15 ? E.startPos() : E.swap(m.pos);
+  }
+  check(n === 20 && same === n && otherSame === other && !E.bearoffContact(E.startPos()),
+    `Hard matches Perfect bearing off against contact (${same}/${n}) and keeps its 0-ply play elsewhere (${otherSame}/${other})`);
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
 process.exit(failures ? 1 : 0);

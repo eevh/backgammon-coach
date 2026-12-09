@@ -78,10 +78,14 @@ Baseline from 3 December 2026 (40 positions per category, error rate = average e
 |---|---|---|
 | bearoff (no contact) | 38/40 / 0.3 | 40/40 / 0.0 |
 | race | 20/40 / 3.0 | 20/40 / 2.8 |
-| midgame (contact) | 27/40 / 4.8 | 31/40 / 2.7 |
-| bearoff_contact | 33/40 / 14.5 | 35/40 / 3.4 |
+| midgame (contact) | 28/40 / 4.5 (was 27/40 / 4.8) | 31/40 / 2.7 |
+| bearoff_contact | 36/40 / 3.4 (was 33/40 / 14.5) | 35/40 / 3.4 |
 | gammon_win (race) | 18/40 / 17.4 | 13/40 / 20.4 |
 | gammon_save (race) | 18/40 / 43.9 | 16/40 / 59.6 |
+
+Hard's bearoff_contact and midgame rows are from 9 December 2026, when Hard started looking one roll ahead while
+bearing off against contact (`deepBoc`). On a second set (`bearoff_contact_s101`, 100 positions: seed 101 repeats
+after that many) Hard went from 77/100 / 12.1 to 80/100 / 8.7 (Perfect 82/100 / 8.5).
 
 Don't call an engine change an improvement unless these numbers (on the same seeds, or more positions) improve.
 
@@ -154,7 +158,8 @@ winning chances (about 0.045 off on average with contact, 0.007 in races), not i
 - Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE` (fitted to Tom
   Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
   which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances.
-- Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move; Perfect re-ranks the best
+- Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move, except when bearing off against
+  contact (`bearoffContact`, `deepBoc`), where it searches like Perfect (~80 ms, in the worker); Perfect re-ranks the best
   candidates one opponent roll ahead (2-ply) and uses the bear-off database. For the cube (`cubeDepth`) Hard looks one
   roll ahead, Perfect two (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when
   the human's turn begins and when Bert doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
@@ -216,7 +221,6 @@ Play and controls
   plain races (see the rollout table). Tried and not shipped: a small gammon network fitted to gnubg 0-ply labels, a
   timing model fitted to gnubg 2-ply labels (both learned gnubg's noise), and skipping Perfect's 2-ply in races with
   gammon chances (better on seed 7, worse on 150 seed-101 positions). Next real step: rollout-labelled training data.
-- Bearing off against contact is noticeably weaker on Hard than Perfect.
 - Take decisions with contact are still the weakest cube decisions (error rate 16-17 on seeds 101 and 202), mostly
   wrong passes. The cause is the network's winning chances, not the take formula (see the cube baseline). Tried and not
   shipped: a different take point (`live` 0.7-0.9: better on two sets, worse on the third) and calibrating the win
@@ -224,7 +228,8 @@ Play and controls
   network (see Ideas).
 - `make_positions.cjs` multiplies its random seed in plain doubles, which loses bits and repeats positions in large
   sets (the 300/500-position s202 sets have duplicates; the 40- and 150-position sets do not).
-  make_cube_positions.cjs uses `Math.imul`; changing make_positions.cjs would change the baseline positions.
+  make_cube_positions.cjs uses `Math.imul`; changing make_positions.cjs would change the baseline positions, so it
+  only skips repeats now (it stops early and says so when a seed runs out of new positions).
 - The original TD self-play trainer (C) was lost. The trained weights are in `src/weights.b64`; retraining needs a new
   trainer that reproduces the input encoding of `evalNet` exactly.
 - Saved progress lives in browser storage per web address: moving to a new host starts empty. An export/import
