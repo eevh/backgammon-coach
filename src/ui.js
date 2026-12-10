@@ -94,10 +94,20 @@ const pct = x => (x * 100).toFixed(1) + '%';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ---------- settings ---------- */
-const DEF = { level: 'medium', matchLength: 5, alerts: 'blunders', autoDone: true, autoForced: true, showPips: true, showNumbers: true, speed: 'normal', showLast: true };
+const DEF = { level: 'easy', matchLength: 5, alerts: 'blunders', autoDone: true, autoForced: true, showPips: true, showNumbers: true, speed: 'normal', showLast: true };
 function loadJSON(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ? Object.assign({}, d, v) : Object.assign({}, d); } catch (e) { return Object.assign({}, d); } }
 function saveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
 const ST = loadJSON('bgcoach.settings', DEF);
+/* Levels are unlocked one by one: ST.unlocked is the index (in LEVEL_ORDER) of the highest open level; winning
+   UNLOCK_WINS matches at that level opens the next (ST.wins counts match wins per level). A new player starts with
+   Beginner only. Settings saved before locks existed keep every level up to the one in use. */
+function initLocks(saved) {
+  if (typeof ST.unlocked !== 'number') ST.unlocked = saved ? Math.max(0, ['easy', 'medium', 'hard', 'perfect'].indexOf(saved.level || 'medium')) : 0;
+  ST.unlocked = Math.min(3, Math.max(0, ST.unlocked | 0));
+  if (!ST.wins || typeof ST.wins !== 'object') ST.wins = {};
+  delete ST.streak;   // the old count of games in a row; the level offer now counts matches (ST.mstreak)
+}
+initLocks((() => { try { return JSON.parse(localStorage.getItem('bgcoach.settings')); } catch (e) { return null; } })());
 /* The level sets how well the computer plays and how strictly the coach rates your moves (the keys are the engine's LEVELS).
    STRICT scales the rating thresholds: Expert uses the usual ones (Good under 0.04, Inaccuracy under 0.08), a Beginner
    gets three times as much room. Best (under 0.005) is the same at every level. */
@@ -108,30 +118,62 @@ const LEVEL_TOAST = { easy: 'The computer plays weakly, and the coach stops you 
 const strict = () => STRICT[ST.level] || 1;
 const BLUNDER = () => 0.08 * strict();   // equity loss from which a decision is a blunder at the current level
 const LEVEL_ORDER = ['easy', 'medium', 'hard', 'perfect'];
+const UNLOCK_WINS = 5, STREAK_ASK = 3;
+const levelOpen = v => LEVEL_ORDER.indexOf(v) <= ST.unlocked;
+function lockNote(v) {   // why a level is locked, and how far along the player is
+  const prev = LEVEL_ORDER[LEVEL_ORDER.indexOf(v) - 1];
+  if (LEVEL_ORDER.indexOf(v) > ST.unlocked + 1) return `Locked. Unlock ${LEVEL_NAMES[prev]} first.`;
+  const w = ST.wins[prev] || 0;
+  return `Locked. Win ${UNLOCK_WINS} matches at ${LEVEL_NAMES[prev]} to unlock it (${w} of ${UNLOCK_WINS} so far).`;
+}
+function showLocks() {
+  document.querySelectorAll('input[name=lvl]').forEach(r => {
+    const open = levelOpen(r.value), lab = r.closest('label');
+    r.disabled = !open; r.checked = r.value === ST.level;
+    lab.classList.toggle('locked', !open);
+    if (!lab.dataset.tip) lab.dataset.tip = lab.title;
+    lab.title = open ? lab.dataset.tip : lockNote(r.value);
+    r.setAttribute('aria-label', LEVEL_NAMES[r.value] + (open ? '' : ' (locked)'));
+  });
+}
 function setLevel(v, quiet) {
-  ST.level = v; ST.streak = { level: v, n: 0 }; saveJSON('bgcoach.settings', ST);
-  document.querySelectorAll('input[name=lvl]').forEach(r => { r.checked = r.value === v; });
+  if (!levelOpen(v)) { showLocks(); toast(`${LEVEL_NAMES[v]}: ${lockNote(v)}`); return; }
+  ST.level = v; ST.mstreak = { level: v, n: 0 }; saveJSON('bgcoach.settings', ST);
+  showLocks();
   if (!quiet) toast(`${LEVEL_NAMES[v]}: ${LEVEL_TOAST[v]}`);
 }
-/* Games in a row won (n > 0) or lost (n < 0) at the current level, kept in the settings so it runs across matches.
-   Three in a row: offer a level up (or down). A no resets the count, so the offer comes back after three more. */
-const STREAK_ASK = 3;
-function countGame(winner) {
-  const k = ST.streak && ST.streak.level === ST.level ? ST.streak : { level: ST.level, n: 0 };
+/* At the end of a match: count a win towards unlocking the next level, and count matches in a row won (n > 0) or
+   lost (n < 0) at the current level. Returns the level just unlocked, if any. */
+function countMatch(winner) {
+  const lvl = ST.level, i = LEVEL_ORDER.indexOf(lvl); let opened = null;
+  if (winner === 0) {
+    ST.wins[lvl] = (ST.wins[lvl] || 0) + 1;
+    if (i === ST.unlocked && i < 3 && ST.wins[lvl] >= UNLOCK_WINS) { ST.unlocked = i + 1; opened = LEVEL_ORDER[i + 1]; }
+  }
+  const k = ST.mstreak && ST.mstreak.level === lvl ? ST.mstreak : { level: lvl, n: 0 };
   k.n = winner === 0 ? Math.max(k.n, 0) + 1 : Math.min(k.n, 0) - 1;
-  ST.streak = k; saveJSON('bgcoach.settings', ST);
+  ST.mstreak = k; saveJSON('bgcoach.settings', ST); showLocks();
+  return opened;
 }
-async function offerLevelChange() {
-  const k = ST.streak; if (!k || k.level !== ST.level || Math.abs(k.n) < STREAK_ASK) return;
-  const i = LEVEL_ORDER.indexOf(ST.level), up = k.n > 0, to = LEVEL_ORDER[i + (up ? 1 : -1)];
-  if (!to) return;   // already at Expert (or Beginner): keep counting, nothing to offer
-  const cur = LEVEL_NAMES[ST.level], nxt = LEVEL_NAMES[to], n = Math.abs(k.n);
-  const html = up
-    ? `<p>You’ve won ${n} games in a row at ${cur} level. Ready for a stronger opponent?</p><p>At ${nxt} level ${LEVEL_TOAST[to].replace(/^The computer/, 'the computer')}</p>`
-    : `<p>The computer has won ${n} games in a row at ${cur} level. Want to make it a bit easier?</p><p>At ${nxt} level ${LEVEL_TOAST[to].replace(/^The computer/, 'the computer')}</p>`;
-  const a = await dialog({ cls: up ? 'good' : '', title: up ? `Move up to ${nxt}?` : `Move down to ${nxt}?`, html,
-    buttons: [{ label: `Stay at ${cur}`, value: 'stay', esc: true }, { label: up ? `Move up to ${nxt}` : `Move down to ${nxt}`, value: 'go', primary: true }] });
-  if (a === 'go') setLevel(to); else { ST.streak = { level: ST.level, n: 0 }; saveJSON('bgcoach.settings', ST); }
+/* Before the next match: a level just unlocked is announced with an offer to move up; otherwise three matches in a row
+   won offer the next level up (if it is unlocked), three lost the next level down. "Stay" resets the count. */
+async function offerLevelChange(opened) {
+  const cur = LEVEL_NAMES[ST.level], about = v => `At ${LEVEL_NAMES[v]} level ${LEVEL_TOAST[v].replace(/^The computer/, 'the computer')}`;
+  const ask = async (title, html, to, up, cls) => {
+    const a = await dialog({ cls, title, html, buttons: [{ label: `Stay at ${cur}`, value: 'stay', esc: true }, { label: `${up ? 'Move up' : 'Move down'} to ${LEVEL_NAMES[to]}`, value: 'go', primary: true }] });
+    if (a === 'go') setLevel(to); else { ST.mstreak = { level: ST.level, n: 0 }; saveJSON('bgcoach.settings', ST); }
+  };
+  if (opened) {
+    const left = LEVEL_ORDER.slice(ST.unlocked + 1).map(v => LEVEL_NAMES[v]);
+    return ask(`${LEVEL_NAMES[opened]} unlocked`, `<p>You’ve won ${UNLOCK_WINS} matches at ${cur} level, so <b>${LEVEL_NAMES[opened]}</b> is now open.</p><p>${about(opened)}</p>` +
+      (left.length ? `<p>Win ${UNLOCK_WINS} matches there to unlock ${left[0]}.</p>` : ''), opened, true, 'good unlock');
+  }
+  const k = ST.mstreak; if (!k || k.level !== ST.level || Math.abs(k.n) < STREAK_ASK) return;
+  const i = LEVEL_ORDER.indexOf(ST.level), up = k.n > 0, to = LEVEL_ORDER[i + (up ? 1 : -1)], n = Math.abs(k.n);
+  if (!to || !levelOpen(to)) return;   // nothing above Expert or below Beginner; a locked level isn't offered
+  return ask(`${up ? 'Move up' : 'Move down'} to ${LEVEL_NAMES[to]}?`,
+    up ? `<p>You’ve won ${n} matches in a row at ${cur} level. Ready for a stronger opponent?</p><p>${about(to)}</p>`
+       : `<p>The computer has won ${n} matches in a row at ${cur} level. Want to make it a bit easier?</p><p>${about(to)}</p>`, to, up, up ? 'good' : '');
 }
 
 /* ---------- state ---------- */
@@ -667,7 +709,7 @@ function startHumanMove(dice) {
     S.busy = true; S.noMove = true; updateUI();
     setLogText(lastHumanLi, 'cannot move'); coachReset();
     (async () => {
-      await dialog({ inline: true, title: 'You can’t move', html: `<p>${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'Skip turn', value: 'end', primary: true }] });
+      await dialog({ inline: true, brief: true, title: 'You can’t move', html: `<p><b>You can’t move.</b> ${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'Skip turn', value: 'end', primary: true }] });
       S.noMove = false; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
     })();
     return;
@@ -719,11 +761,11 @@ function noMoveReason(P, dice) {
   const ds = dice[0] === dice[1] ? [dice[0]] : dice.slice().sort((a, b) => b - a), roll = `<b>${diceText(dice)}</b>`;
   if (P[25] > 0) {
     const pts = ds.map(d => `your ${25 - d}-point (for the ${d})`);   // where a checker from the bar enters with d
-    return `You rolled ${roll}. You have ${P[25] > 1 ? 'checkers' : 'a checker'} on the bar, and ${P[25] > 1 ? 'they' : 'it'} must come back in before anything else can move. ` +
-      `But the computer holds ${ds.length > 1 ? 'both entry points' : 'the entry point'}: ${pts.join(' and ')}. A point with two or more of its checkers is closed to you.`;
+    return `You rolled ${roll}. Your ${P[25] > 1 ? 'checkers' : 'checker'} on the bar must come in first, but the computer holds ` +
+      `${ds.length > 1 ? 'both entry points' : 'the entry point'}: ${pts.join(' and ')}.`;
   }
-  return `You rolled ${roll}. Every one of your checkers would land on a point the computer holds with two or more checkers, so ` +
-    `${ds.length > 1 ? `neither the ${ds[0]} nor the ${ds[1]}` : `no ${ds[0]}`} can be played. Your turn passes to the computer.`;
+  return `You rolled ${roll}. Every move would land on a point the computer holds, so ` +
+    `${ds.length > 1 ? `neither the ${ds[0]} nor the ${ds[1]}` : `no ${ds[0]}`} can be played.`;
 }
 function removeOne(arr, v) { const i = arr.indexOf(v); const a = arr.slice(); a.splice(i, 1); return a; }
 function canReach(Q, rem, need) {
@@ -1506,19 +1548,20 @@ function statsSummaryHTML(scope) {
 async function endGame(winner, pts, how) {
   const g = S.g, m = S.match;
   g.phase = 'over'; S.ts = null; S.sel = null; S.dests = null; S.busy = false; render(); updateUI();
-  m.score[winner] += pts; updateScore(); countGame(winner);
+  m.score[winner] += pts; updateScore();
   const kind = how === 'gammon' ? 'a gammon' : how === 'backgammon' ? 'a backgammon' : how === 'pass' ? 'a passed double' : how === 'resign' ? 'by resignation' : 'a single game';
   logSep(`${winner === 0 ? 'You win' : 'The computer wins'} ${pts} point${pts > 1 ? 's' : ''} (${kind}).`);
   status(winner === 0 ? 'You won the game.' : 'The computer won the game.');
   const over = m.score[winner] >= m.length;
   const st = S.stats, pr = st.dec ? st.loss / st.dec * 500 : 0;
-  if (over) m.over = true;
+  let opened = null;
+  if (over) { m.over = true; opened = countMatch(winner); }
   saveGame();   // a reload now goes on with the next game (or a new match)
   if (over) {
     const rating = pr < 2.5 ? 'world-class' : pr < 5 ? 'expert' : pr < 8 ? 'advanced' : pr < 12 ? 'intermediate' : pr < 18 ? 'casual' : 'beginner';
     const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? `You beat the computer at ${LEVEL_NAMES[ST.level]} level.` : `The computer took this one, at ${LEVEL_NAMES[ST.level]} level.`} The last game ${how === 'resign' ? 'was resigned for' : `ended in ${kind} worth`} ${pts} point${pts > 1 ? 's' : ''}.</p>` + statsSummaryHTML('match');
     await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the match' : 'The computer won the match', html, buttons: [{ label: 'Play another match', value: 'new', primary: true }] });
-    await offerLevelChange();
+    await offerLevelChange(opened);
     newMatch();
     return;
   }
@@ -1526,7 +1569,6 @@ async function endGame(winner, pts, how) {
   const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? 'You win' : 'The computer wins'} ${kind}, worth ${pts} point${pts > 1 ? 's' : ''}${g.cube > 1 ? ` with the cube on ${g.cube}` : ''}. First to ${m.length} wins the match.</p>` +
     (nextCrawford ? `<p>${away(0) === 1 ? 'You are' : 'The computer is'} one point from victory, so the next game is the Crawford game: nobody may double in it.</p>` : '');
   await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the game' : 'The computer won the game', html, buttons: [{ label: 'Next game', value: 'next', primary: true }] });
-  await offerLevelChange();
   startGame();
 }
 
@@ -1584,15 +1626,15 @@ async function boardQuestion(o) {
   };
   try { return await p; } finally { $('dialog').onclick = null; S.peek = false; }
 }
-function dialog0({ title, html, buttons, cls, noEsc, inline, board }) {
+function dialog0({ title, html, buttons, cls, noEsc, inline, board, brief }) {   // brief: an inline panel as tall as its text, the board keeps its size
   return new Promise(res => {
     const ov = $('overlay'), d = $('dialog'), bmod = $('boardModal');
-    d.className = 'dialog ' + (cls || '') + (board ? ' onboard' : inline ? ' inline' : '');
+    d.className = 'dialog ' + (cls || '') + (board ? ' onboard' : inline ? ' inline' + (brief ? ' brief' : '') : '');
     d.style.maxHeight = '';
     const ctl = $('controls');
     const close = () => { dlgOpen = false; dlgResolve = null; if (board) { d.hidden = true; bmod.hidden = true; bmod.classList.remove('peek'); } else if (inline) { d.hidden = true; ctl.hidden = false; unread(); } else ov.hidden = true; };
     if (board) bmod.appendChild(d);
-    else if (inline) { ctl.parentNode.insertBefore(d, ctl); ctl.hidden = true; ctl.parentNode.classList.add('reading'); } else ov.appendChild(d);
+    else if (inline) { ctl.parentNode.insertBefore(d, ctl); ctl.hidden = true; if (!brief) ctl.parentNode.classList.add('reading'); } else ov.appendChild(d);
     d.hidden = false;
     d.innerHTML = `<h2 id="dlgTitle">${esc(title)}</h2>${html}<div class="acts"></div>`;
     const acts = d.querySelector('.acts');
@@ -1785,9 +1827,11 @@ async function importProgress(file) {
   if (!await confirmBox('Replace your saved progress?', `The file${when} has ${progressSummary(d.practice, d.stats)}. It replaces what this browser has saved now: ${progressSummary(PR, LSTATS)}. The current match goes on.`, 'Replace', 'Cancel')) return false;
   PR = Object.assign({ v: 1, counter: 0 }, d.practice); savePractice();
   LSTATS = { total: Object.assign(newStats(), d.stats.total), days: d.stats.days }; if (d.stats.bestStreak) LSTATS.bestStreak = d.stats.bestStreak; saveLStats();
+  for (const k of ['unlocked', 'wins', 'mstreak', 'streak']) delete ST[k];
   Object.assign(ST, DEF, d.settings); if (!LEVEL_NAMES[ST.level]) ST.level = DEF.level;
+  initLocks(d.settings || {}); if (!levelOpen(ST.level)) ST.level = LEVEL_ORDER[ST.unlocked];
   saveJSON('bgcoach.settings', ST);   // a new match length applies from the next match, as in Settings
-  document.querySelectorAll('input[name=lvl]').forEach(r => { r.checked = r.value === ST.level; });
+  showLocks();
   updatePracticeBtn(); render(); updateUI();
   toast('Progress imported.');
   return true;
@@ -2002,7 +2046,7 @@ function tourSteps() {
     { title: 'The coach', drawer: true, scroll: 'aside.coach > section', target: () => rectOf('aside.coach > section:first-child'), html: `<p>The coach writes its comments here: why a move was a mistake and which of the computer’s rolls punish it. After <b>Hint</b> it lists the strongest plays.</p>` },
     { title: 'Your progress and the moves', drawer: true, scroll: 'aside.coach > section:nth-of-type(3)', target: () => rectOf('aside.coach > section:nth-of-type(3)', 'aside.coach > section:nth-of-type(4)'), html: `<p>Your <b>error rate</b> shows how well you play: lower is better, under 5 is expert level. Click it to see other periods.</p>
       <p>Below it are all moves of the game, newest first, with a mark after each of yours.</p>` },
-    { title: 'Your level', drawer: true, scroll: '.segwrap', target: () => rectOf('.segwrap'), html: `<p>Choose your level: <b>Beginner</b>, <b>Intermediate</b>, <b>Advanced</b> or <b>Expert</b>. It sets how well the computer plays and how strictly the coach rates your moves: a beginner gets more room before a move counts as a mistake.</p><p>You can change it at any time.</p>` },
+    { title: 'Your level', drawer: true, scroll: '.segwrap', target: () => rectOf('.segwrap'), html: levelTourText() },
     { title: 'The menu', drawer: true, scroll: '#btnNew', target: () => rectOf('#btnNew', '#btnPractice', '#btnResign', '#btnHelp', '#btnSet', '.tools #btnFull'), html: `<p><b>New match</b> starts over. <b>Practice</b> replays positions where you blundered, so you learn from them. <b>Resign</b> gives up the game.</p>
       <p>The <b>?</b> brings back this tour and the rules, the sliders open <b>Settings</b>, and the last button switches to full screen.</p>` },
     { title: 'Ready to play', html: `<p>Press <b>Roll</b> to start: you and the computer each roll one die, and the higher number moves first.</p><p>Good luck!</p>` });
@@ -2097,6 +2141,13 @@ function tourKey(e) {
     e.preventDefault(); f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
   }
 }
+function levelTourText() {
+  const locked = LEVEL_ORDER.slice(ST.unlocked + 1).map(v => `<b>${LEVEL_NAMES[v]}</b>`);
+  const list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0];
+  return `<p>Your level: <b>Beginner</b>, <b>Intermediate</b>, <b>Advanced</b> or <b>Expert</b>. It sets how well the computer plays and how strictly the coach rates your moves: a beginner gets more room before a move counts as a mistake.</p>` +
+    (locked.length ? `<p>${list(locked)} ${locked.length > 1 ? 'are' : 'is'} locked for now (the lock symbol). Win ${UNLOCK_WINS} matches at a level to unlock the next one. You can always go back to a lower level.</p>`
+      : `<p>All four levels are unlocked; you can change your level at any time.</p>`);
+}
 function firstVisit() {
   try {
     const v = localStorage.getItem(IKEY);
@@ -2136,9 +2187,11 @@ function init() {
   document.addEventListener('fullscreenchange', updateFullBtn); document.addEventListener('webkitfullscreenchange', updateFullBtn);
   updateFullBtn();
   document.querySelectorAll('input[name=lvl]').forEach(r => {
-    r.checked = r.value === ST.level;
     r.onchange = () => setLevel(r.value);
+    r.closest('label').addEventListener('click', e => { if (r.disabled) { e.preventDefault(); toast(`${LEVEL_NAMES[r.value]}: ${lockNote(r.value)}`); } });
   });
+  if (!levelOpen(ST.level)) ST.level = LEVEL_ORDER[ST.unlocked];
+  showLocks();
   document.addEventListener('keydown', e => {
     if (TOUR.open) { tourKey(e); return; }
     if (rulesNav && dlgOpen && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); rulesNav(e.key === 'ArrowRight' ? 1 : -1); return; }
@@ -2162,5 +2215,5 @@ function init() {
   if (first) setTimeout(() => startTour(true), 300);
 }
 init();
-window.__bg = { PRget: () => PR, severity, endGame, setLevel, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
+window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
 })();
