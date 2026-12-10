@@ -268,6 +268,36 @@ def combined_move_check():
     return not errors
 
 
+def resign_offer_check():
+    """Bert's offer to resign says what he concedes: the kind in the title, the points, the cube and the new score."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**VIEWPORTS['desktop'])
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"matchLength\":7}'); }")
+        for cube, score, want in [(1, [0, 0], ['a gammon', '2 points', 'You 2 – 0 Bert']), (2, [2, 1], ['a gammon', '4 points', 'cube 2', 'You 6 – 1 Bert'])]:
+            page.reload(); page.wait_for_timeout(300)
+            # you: 12 off and 3 left at home; Bert: all 15 on his 12-point, a race he can't win and a likely gammon
+            page.evaluate("""([cube, score]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+                P[0] = 12; P[1] = 2; P[2] = 1; P[26 + 12] = 15;
+                S.g.P = P; S.g.cube = cube; S.g.owner = cube > 1 ? 0 : -1; S.match.score = score; S.g.phase = 'cpu'; B.cpuTurn(); }""", [cube, score])
+            try: page.wait_for_selector('#boardModal .dialog .rsn', timeout=5000)
+            except Exception: errors.append(f'no resign offer with cube {cube}'); continue
+            text = page.inner_text('#boardModal .dialog')
+            title = page.inner_text('#boardModal .dialog h2')
+            on = page.inner_text('#boardModal .rsnScale li.on')
+            if 'gammon' not in title: errors.append(f'title should name the gammon: {title!r}')
+            if not on.startswith('Gammon'): errors.append(f'the offer marked should be Gammon: {on!r}')
+            for w in want:
+                if w not in text: errors.append(f'cube {cube}: {w!r} missing from the offer')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: Bert's resign offer names the gammon, points, cube and new score")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--steps', type=int, default=600)
@@ -276,6 +306,6 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [combined_move_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results = [combined_move_check(), resign_offer_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

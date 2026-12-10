@@ -255,9 +255,13 @@ Play and controls
   Hovering a checker highlights its destinations.
 - Dice of the last roll stay visible until the next roll. Move list newest first; each row starts with a checker in
   that side's colour, and Bert's rows are tinted red with a red left edge, so your moves and his are told apart at a glance.
+  Marks after your moves: Best a blue double checkmark (the badge's blue), Good a green checkmark, Inaccuracy ?,
+  Blunder ??.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; Bert may decline. Bert offers to resign when he can't win, conceding the
   most likely result (never more than the human needs for the match); the human may decline and play on.
+  His offer names what he concedes in the title ("Bert offers to resign a gammon") and shows the points large, the
+  cube ("Gammon × cube 2"), the three kinds with their points and his offer marked, and the score if you accept.
 - Bert's double and his offer to resign open as a modal on the board, with "Look at the board" (shrinks it to a bar
   under the board, answer buttons still there) so the position can be studied before answering.
 - Reloading the page keeps the match in progress.

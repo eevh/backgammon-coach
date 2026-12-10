@@ -797,7 +797,7 @@ function judgePlay(an, ts) {
   if (S.streak > (LSTATS.bestStreak || 0)) { LSTATS.bestStreak = S.streak; saveLStats(); record = S.streak >= 3; }
   S.rating = { sev, um, bm, loss, streak: S.streak, record }; updateRating();
   if (sev === 'inaccuracy' || sev === 'blunder') { const gs = S.gstats || (S.gstats = newStats()); if (!gs.worst || loss > gs.worst.loss) gs.worst = { loss, um, bm }; }
-  const mark = { best: ['✓', 'good', 'Best move'], good: ['✓', 'good', 'Good move'], inaccuracy: ['?', 'warn', 'Inaccuracy'], blunder: ['??', 'bad', 'Blunder'] }[sev];
+  const mark = { best: ['✓✓', 'best', 'Best move'], good: ['✓', 'good', 'Good move'], inaccuracy: ['?', 'warn', 'Inaccuracy'], blunder: ['??', 'bad', 'Blunder'] }[sev];
   setLogText(lastHumanLi, um, mark);
   saveGame(null, 'cpu');   // with its rating counted
   const u = an.user;
@@ -1328,9 +1328,17 @@ async function cpuMaybeResign() {
   const more = n === 1 ? pr[3] : n === 2 ? pr[4] : 0;
   const extra = more >= 0.05 && n * c < need ? ` If you play on, you win ${n === 1 ? 'a gammon' : 'a backgammon'} about ${pct(more)} of the time.` : '';
   const pts = n * c, what = n === 3 ? 'a backgammon' : n === 2 ? 'a gammon' : 'a single game';
+  const kind = n === 3 ? 'Backgammon' : n === 2 ? 'Gammon' : 'Single game';
   const ptxt = `${pts} point${pts > 1 ? 's' : ''}`;
-  logLine(1, '', `offers to resign (${ptxt})`);
-  const v = await boardQuestion({ cls: 'good', title: 'Bert offers to resign', html: `<p>Bert has no realistic way left to win this game. He offers to concede ${what}, giving you ${ptxt}.</p><p class="nums">Accept to take the points now, or decline to keep playing for more.${extra} If you decline, he may offer again on a later turn.</p>` + PEEK_LINK + peekBar(`Bert offers ${ptxt}. Accept?`), buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
+  // what he concedes, at a glance: the points, how they add up, the three kinds with his offer marked, and the new score
+  const how = c > 1 ? `${kind} × cube ${c}` : kind;
+  const sc = S.match.score[0] + pts, wins = sc >= S.match.length;
+  const scale = [1, 2, 3].map(k => `<li class="${k === n ? 'on' : ''}">${['Single', 'Gammon', 'Backgammon'][k - 1]} <b>${k * c}</b></li>`).join('');
+  const card = `<div class="rsn"><div class="rsnPts"><b>${pts}</b> point${pts > 1 ? 's' : ''}</div><div class="rsnHow">${esc(how)}</div>`
+    + `<ol class="rsnScale" aria-label="What Bert could concede, in points">${scale}</ol>`
+    + `<div class="rsnScore">${wins ? 'If you accept, <b>you win the match</b>.' : `If you accept, the score becomes <b>You ${sc} – ${S.match.score[1]} Bert</b> (first to ${S.match.length}).`}</div></div>`;
+  logLine(1, '', `offers to resign ${what} (${ptxt})`);
+  const v = await boardQuestion({ cls: 'good', title: `Bert offers to resign ${what}`, html: card + `<p class="nums">He can no longer realistically win this game. Accept to take the points now, or decline and play on for more.${extra} He may offer again later.</p>` + PEEK_LINK + peekBar(`Bert offers ${what}: ${ptxt}. Accept?`), buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
   if (v === 'no') { logLine(0, '', 'decline'); status('You declined. Bert plays on.', 1800); return false; }
   logLine(0, '', 'accept');
   S.busy = false; endGame(0, pts, 'resign');
