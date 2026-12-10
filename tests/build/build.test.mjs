@@ -20,7 +20,9 @@ check(html.includes('\n' + part('styles.css') + '\n</style>'), 'styles are src/s
 check(html.includes('<script>\n' + part('ui.js') + '\n</script>'), 'interface script is src/ui.js unchanged');
 
 // Self-contained: nothing is fetched from anywhere (fonts included).
-check(!/<link\b/i.test(html) && !/<(script|img|iframe)\b[^>]*\ssrc=/i.test(html), 'no <link>, and no script/img/iframe with src');
+const links = [...html.matchAll(/<link\b[^>]*>/gi)].map(m => m[0]);   // only the favicon, embedded as a data: URL
+check(links.length === 1 && /rel="icon"/.test(links[0]) && /href="data:image\/svg\+xml,/.test(links[0]), 'the only <link> is the favicon, as a data: URL');
+check(!/<(script|img|iframe)\b[^>]*\ssrc=/i.test(html), 'no script/img/iframe with src');
 const urls = [...html.matchAll(/url\(\s*['"]?([^'")]+)/g)].map(m => m[1]);   // CSS, and SVG references like url(#sh)
 check(urls.some(u => u.startsWith('data:')) && urls.every(u => u.startsWith('data:') || u.startsWith('#')),
   `every url() is a data: URL or an in-page #reference (${urls.length} found)`);
