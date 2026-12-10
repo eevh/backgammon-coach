@@ -618,16 +618,18 @@ function updateUI() {
   const g = S.g; if (!g) return;
   const ph = g.phase, ts = S.ts;
   const show = (id, v) => { $(id).hidden = !v; };
-  show('btnRoll', ph === 'opening' || ph === 'preroll');
-  $('btnRoll').textContent = ph === 'opening' ? 'Roll for first move' : 'Roll';
-  show('btnDouble', ph === 'preroll' && !g.crawford && (g.owner === -1 || g.owner === 0));
-  $('btnDouble').disabled = !canDouble(0) || S.busy;
-  $('btnDouble').title = canDouble(0) ? `Offer to double the stakes to ${g.cube * 2}` : (g.cube >= away(0) ? 'Winning this game already wins you the match, so doubling can’t help.' : '');
+  // Double: the cube itself, when you may double; a button laid over it that says "Double" on hover
+  const dbl = ph === 'preroll' && canDouble(0) && !S.busy && !S.preview;
+  show('bDouble', dbl);
+  if (dbl) {
+    const b = $('bDouble'), y = g.owner === -1 ? G.mid - 26 : G.bot - 58;
+    Object.assign(b.style, { left: 9 / G.W * 100 + '%', top: y / G.H * 100 + '%', width: 52 / G.W * 100 + '%', height: 52 / G.H * 100 + '%' });
+    b.title = `Offer to double the stakes to ${g.cube * 2}`;
+  }
   show('btnUndo', ph === 'move'); $('btnUndo').disabled = !(ts && ts.hist.length) || S.busy;
   show('btnHint', ph === 'move' && !S.practice); $('btnHint').disabled = S.busy;
   const complete = ts && ts.played.length === ts.maxUsed;
   show('btnDone', ph === 'move' && (!ST.autoDone || complete)); $('btnDone').disabled = !complete || S.busy;
-  $('btnRoll').disabled = S.busy;
   // the same Roll, large, in the middle of the right half of the board where your dice land; Skip turn over the dice
   show('bRoll', (ph === 'opening' || ph === 'preroll') && !S.busy && !S.preview);
   show('bSkip', !!S.noMove && ph === 'move');
@@ -2033,11 +2035,11 @@ function tourSteps() {
     { title: 'The board', target: () => rectOf('#boardWrap'), html: `<p>You play the <b>light</b> checkers, the computer the <b>red</b> ones. You move from the top right, round the board, to your home board at the bottom right. The computer moves the other way.</p>` +
       (touch ? `<p>To move, tap a checker: it moves by the higher die. You can also drag it to one of the highlighted points.</p>`
         : `<p>To move, click a checker: it moves by the higher die. A right-click moves it by the lower die, and you can also drag it. Hover over a checker to see where it can go.</p>`) },
-    { title: 'The doubling cube', target: () => boardRect(2, G.top - 4, 68, G.bot + 4), html: `<p>The cube on the left edge shows the stakes. Before you roll you can <b>double</b> them; the rules explain how that works.</p>` },
+    { title: 'The doubling cube', target: () => boardRect(2, G.top - 4, 68, G.bot + 4), html: `<p>The cube on the left edge shows the stakes. Before you roll you can <b>double</b> them by clicking the cube: it lights up when you may. The rules explain how that works.</p>` },
     { title: 'Off the board, and pip counts', target: () => boardRect(G.tx - 4, G.top - 4, G.tx + G.tw + 4, G.bot + 4), html: `<p>Checkers you bear off go into this tray. The numbers are the <b>pip counts</b>: how far each side still has to move in total. Lower is better.</p>` },
     { title: 'How good was your move?', target: () => boardRect(G.bx - 40, G.mid - 46, G.bx + G.bw + 40, G.mid + 46), demo: '<span class="rating best"><span class="sym" aria-hidden="true">★</span>Best</span>', html: `<p>After each of your moves the coach puts a badge here: <b class="t-best">Best</b>, <b class="t-good">Good</b>, <b class="t-warn">Inaccuracy</b> or <b class="t-bad">Blunder</b>. ${touch ? 'Tap' : 'Hover over'} it to compare your move with the strongest one.</p>
       <p>When you blunder, the game stops and the coach explains what went wrong.</p>` },
-    { title: 'Your buttons', target: () => rectOf('#dock'), html: `<p>Here you <b>Roll</b> the dice and finish your move with <b>Done</b>. <b>Undo</b>, <b>Hint</b> and <b>Double</b> appear when you can use them, and the line above them says what to do next.</p>` +
+    { title: 'Your buttons', target: () => rectOf('#dock'), html: `<p>This line says what to do next. <b>Done</b> finishes your move; <b>Undo</b> and <b>Hint</b> appear when you can use them. You roll with the gold <b>Roll</b> button on the board.</p>` +
       (touch ? '' : `<p>Keyboard: Space rolls and finishes a move, U undoes, H gives a hint, D doubles.</p>`) },
     { title: 'The score', target: () => rectOf(LAND.matches ? '#railTop' : '.score'), html: `<p>You play a match: the first to ${ST.matchLength} point${ST.matchLength > 1 ? 's' : ''} wins. A game is worth 1 point, or more with a gammon or when the cube was doubled.</p>` },
   ];
@@ -2168,11 +2170,10 @@ function init() {
   svg.addEventListener('pointercancel', onCancel);
   svg.addEventListener('pointerleave', clearHover);
   svg.addEventListener('contextmenu', e => e.preventDefault());   // right-click moves by the lower die
-  $('btnRoll').onclick = onRoll;
   $('bRoll').onclick = onRoll;
   rollDice();
   $('bSkip').onclick = () => { const b = document.querySelector('#dock .dialog.inline .acts .btn.primary'); if (S.noMove && b) b.click(); };
-  $('btnDouble').onclick = onDouble;
+  $('bDouble').onclick = onDouble;
   $('btnUndo').onclick = onUndo;
   $('btnDone').onclick = () => { if (S.ts && S.ts.played.length === S.ts.maxUsed && !S.busy) finishHumanMove(false); };
   $('btnHint').onclick = onHint;
@@ -2215,5 +2216,5 @@ function init() {
   if (first) setTimeout(() => startTour(true), 300);
 }
 init();
-window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
+window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
 })();

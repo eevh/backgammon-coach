@@ -409,6 +409,14 @@ fieldset.seg{margin:0;min-width:0}
 .btn.boardBtn{position:absolute;left:69.8%;top:50%;transform:translate(-50%,-50%);z-index:3;font-size:clamp(15px,3.2cqw,26px);padding:.45em 1.2em;min-width:19%;max-width:24%;border-radius:999px;box-shadow:0 3px 14px rgba(0,0,0,.5);background:#F2B33D;border:2px solid #FFE3A6;color:#2A1C14}
 .btn.boardBtn:hover{background:#F7C25A;filter:none}
 .btn.boardBtn:focus-visible{outline:3px solid #fff;outline-offset:2px}
+/* Double: a clear button over the cube; "Double" appears beside it on hover or focus (always on touch screens, which can't hover) */
+.cubeBtn{position:absolute;z-index:3;padding:0;margin:0;border:0;border-radius:18%;background:none;cursor:pointer;font-size:clamp(12px,2.2cqw,18px)}
+.cubeBtn:hover,.cubeBtn:focus-visible{box-shadow:0 0 0 3px #FFE3A6;outline:none}
+.cubeBtn .lbl{position:absolute;left:calc(100% + 8px);top:50%;transform:translate(-4px,-50%);opacity:0;pointer-events:none;white-space:nowrap;
+  font-family:inherit;font-weight:700;padding:.3em .9em;border-radius:999px;background:#F2B33D;border:2px solid #FFE3A6;color:#2A1C14;box-shadow:0 3px 10px rgba(0,0,0,.45);transition:opacity .15s,transform .15s}
+.cubeBtn:hover .lbl,.cubeBtn:focus-visible .lbl{opacity:1;transform:translate(0,-50%);pointer-events:auto}
+@media (hover:none){.cubeBtn .lbl{opacity:1;transform:translate(0,-50%);pointer-events:auto}}
+@media (prefers-reduced-motion:reduce){.cubeBtn .lbl{transition:none}}
 /* the board's Roll button: on hover its two little dice take turns, every 0.5 s, to hop and tip onto a new side
    (rollDice in ui.js, which also sets their tilt); a pop when it appears and a springy press */
 #bRoll{display:inline-flex;align-items:center;justify-content:center;gap:.45em;transition:transform .12s ease}

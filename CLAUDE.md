@@ -297,8 +297,11 @@ Play and controls
   was called Bert until 10 December 2026; the coach keeps its own role as the one who explains.)
 - Moving one checker with both dice at once (drag or select-then-click) is offered only when the order doesn't
   matter; when one order hits the computer on the way and the other doesn't, the player plays one die at a time.
+- You double by clicking the cube (no Double button below the board since 10 December 2026): when you may double, a
+  clear button lies over the cube (`#bDouble`) and a gold "Double" label appears beside it on hover or focus; touch
+  screens, which can't hover, show the label all the time, and tapping it doubles. D on the keyboard doubles too.
 - A large gold Roll button sits in the middle of the board's right half (where your dice land) whenever you can
-  roll, besides the Roll button below the board. Gold, the board's highlight colour, so it stands out on the board.
+  roll; it is the only Roll button (since 10 December 2026 there is none below the board). Gold, the board's highlight colour, so it stands out on the board.
   Its two little dice are still until the pointer is on the button; then they take turns, every 0.5 s, to hop, tip a
   quarter turn in the air onto a new side and land with a small squash, keeping the turn they landed with (`rollDice`
   in ui.js). The button pops in when it appears and gives a springy press. All of it is off
@@ -328,7 +331,7 @@ Play and controls
   count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
   play is hidden unless the player chooses to see it (then the attempt doesn't count).
 - The page never scrolls vertically (since 9 December 2026; the play-through fails if it does). The board is as large
-  as the window allows while leaving room below it for the dock (status, Roll/Done, practice panels); panels and the
+  as the window allows while leaving room below it for the dock (status, Undo/Hint/Done, practice panels); panels and the
   coach column scroll inside themselves. While a practice panel is open the board shrinks to give it more room.
 - Wide screens (over 1000 px): header, then board and dock on the left, coach column (coach, stats, moves) on the right.
 - Narrow screens (1000 px or less, phones and tablets in portrait): header with title and score, board, dock, and a

@@ -36,7 +36,7 @@ SNAP = """(() => { const S = window.__bg.S, g = S.g, t = S.ts;
            len: S.match.length, cube: g.cube, owner: g.owner, dec: S.stats.dec, log: document.getElementById('log').children.length }; })()"""
 
 # Elements that must be fully visible (when shown) without scrolling the page.
-MAIN = {'board': '#board', 'status': '#status', 'roll': '#btnRoll', 'done': '#btnDone'}
+MAIN = {'board': '#board', 'status': '#status', 'roll': '#bRoll', 'done': '#btnDone'}
 VISIBLE = """(sels) => { const out = {}; for (const [k, sel] of Object.entries(sels)) {
     const el = document.querySelector(sel); if (!el || el.offsetParent === null) continue;
     const r = el.getBoundingClientRect();
@@ -130,11 +130,13 @@ def run(name, opts, steps, level, seed):
                     errors.append(f'reload changed the game: {before} -> {after}')
                 continue
             if s['ph'] in ('opening', 'preroll'):
-                dbl = page.locator('#btnDouble')
-                if dbl.is_visible() and dbl.is_enabled() and rng.random() < 0.1:
+                dbl = page.locator('#bDouble')
+                if dbl.is_visible() and rng.random() < 0.1:
                     dbl.click()
-                else:   # half the rolls with the large Roll button on the board
-                    page.click('#bRoll' if rng.random() < 0.5 and page.is_visible('#bRoll') else '#btnRoll')
+                elif page.is_visible('#bRoll'):
+                    page.click('#bRoll')
+                else:
+                    page.wait_for_timeout(30)
                 page.wait_for_timeout(40); continue
             if s['ph'] == 'move':
                 srcs = page.evaluate("""(() => { const B = window.__bg, P = B.S.g.P, o = [];
@@ -412,6 +414,40 @@ def level_offer_check():
     return not errors
 
 
+def double_button_check(name, opts):
+    """No Roll or Double below the board: you roll with the board's Roll button and double by clicking the cube, which
+    shows "Double" beside it on hover (always on touch screens). Tapping the label doubles too."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }")
+        page.reload(); page.wait_for_timeout(300)
+        if page.evaluate("[...document.querySelectorAll('#controls .actions button')].some(b => /^(Roll|Double)/.test(b.textContent))"):
+            errors.append('Roll or Double still below the board')
+        if page.is_visible('#bDouble'): errors.append('Double shown before the opening roll')
+        page.evaluate("() => { const B = window.__bg; B.S.g.phase = 'preroll'; B.S.g.opening = null; B.S.g.dice = null; B.updateUI(); }")
+        if not page.is_visible('#bDouble'): errors.append('no Double on the cube when you may double')
+        else:
+            cube = page.evaluate("(() => { const b = document.getElementById('bDouble').getBoundingClientRect(), s = document.getElementById('board').getBoundingClientRect(), G = window.__bg.G; return [(b.left - s.left) / s.width * G.W, (b.top - s.top) / s.height * G.H]; })()")
+            if abs(cube[0] - 9) > 2 or abs(cube[1] - 319) > 2: errors.append(f'Double button not on the cube: {cube}')
+            opacity = lambda: page.evaluate("+getComputedStyle(document.querySelector('#bDouble .lbl')).opacity")
+            touch = bool(opts.get('has_touch'))
+            if touch and opacity() < 0.99: errors.append('the Double label is hidden on a touch screen')
+            if not touch:
+                if opacity() > 0.01: errors.append('the Double label shows without hover')
+                page.hover('#bDouble'); page.wait_for_timeout(300)
+                if opacity() < 0.99: errors.append('the Double label does not show on hover')
+            page.click('#bDouble .lbl'); page.wait_for_timeout(1500)
+            if page.evaluate("window.__bg.S.g.cube === 1 && !document.getElementById('dialog').offsetParent"): errors.append('clicking Double did nothing')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: no Roll or Double below the board; Double on the cube, labelled on hover")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 def no_move_check(name, opts):
     """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for Skip turn,
     which is also on the board, just below the dice. Before that: the large Roll button on the board, centred on its right half."""
@@ -586,6 +622,7 @@ if __name__ == '__main__':
     results = [combined_move_check(), resign_offer_check(), level_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
     results += [no_move_check(n, VIEWPORTS[n]) for n in names]
+    results += [double_button_check(n, VIEWPORTS[n]) for n in names]
     if 'desktop' in names: results.append(level_offer_check())
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)
