@@ -368,6 +368,26 @@ function evalAfter2(Pafter, ctx) {
   for (let i = 0; i < 5; i++) acc[i] /= 36;
   return acc;
 }
+/* two rolls ahead: the opponent's reply (chosen by static eval), then our own roll (chosen by static eval) */
+function evalAfter3(Pafter, ctx) {
+  if (Pafter[0] === 15) return outcome(Pafter);
+  const Q = swap(Pafter), oc = oppCtx(ctx), acc = new Float64Array(5);
+  for (const [a, b, w] of ROLLS) {
+    const cands = genMoves(Q, a, b, false);
+    let bp = null, bm = -1;
+    for (const c of cands) { const m = mwc(evalAfter(c.pos), oc); if (m > bm) { bm = m; bp = c.pos; } }
+    const o = bp[0] === 15 ? flip(outcome(bp)) : evalBeforeRoll(swap(bp), ctx, 1);
+    for (let i = 0; i < 5; i++) acc[i] += w * o[i];
+  }
+  for (let i = 0; i < 5; i++) acc[i] /= 36;
+  return acc;
+}
+/* the look-ahead used to rank candidate plays. Bearing off against contact it looks two rolls ahead: one roll
+   ahead misjudged which blots get hit there (gnubg 2-ply error rate 1.4 / 6.8 / 4.5 -> 0.1 / 0.8 / 0.7 on the
+   bearoff_contact sets, seeds 7 / 101 / 202); OPTS.boc = '2ply' turns that off (tests) */
+function evalDeep(pos, ctx, boc) {
+  return boc && OPTS.boc !== '2ply' ? evalAfter3(pos, ctx) : evalAfter2(pos, ctx);
+}
 /* probabilities for the player about to roll (P from roller's perspective) */
 function evalBeforeRoll(P, ctx, depth) {
   if (!depth) return flip(evalAfter(swap(P)));
@@ -393,9 +413,9 @@ const LEVELS = {
   hard: { noise: 0, ply: 0, cubeNoise: 0, cubeDepth: 1, deepBoc: true },
   perfect: { noise: 0, ply: 2, cubeNoise: 0, cubeDepth: 2 }
 };
-function deepen(cands, ctx, n) {
+function deepen(cands, ctx, n, boc) {
   const top = cands.slice(0, n);
-  for (const c of top) { c.probs2 = evalAfter2(c.pos, ctx); c.mwc2 = mwc(c.probs2, ctx); }
+  for (const c of top) { c.probs2 = evalDeep(c.pos, ctx, boc); c.mwc2 = mwc(c.probs2, ctx); }
   top.sort((x, y) => y.mwc2 - x.mwc2);
   return top;
 }
@@ -527,7 +547,7 @@ function chooseMove(P, a, b, ctx, level, rng) {
   if (deep && !book) {
     const sc = emgScale(ctx);
     let n = 0; while (n < cands.length && n < 8 && (n < 4 || (cands[0].mwc - cands[n].mwc) * sc < 0.12)) n++;
-    return deepen(cands, ctx, Math.max(2, n))[0];
+    return deepen(cands, ctx, Math.max(2, n), bearoffContact(P))[0];
   }
   if (L.noise > 0) {
     const s = L.noise / emgScale(ctx);
@@ -769,7 +789,8 @@ function analyzePlay(Pb, a, b, ctx, userKey) {
   const set = cands.slice(0, N);
   const ui = cands.findIndex(c => c.key === userKey);
   if (ui >= N) set.push(cands[ui]);
-  for (const c of set) { c.probs2 = evalAfter2(c.pos, ctx); c.mwc2 = mwc(c.probs2, ctx); }
+  const boc = bearoffContact(Pb);
+  for (const c of set) { c.probs2 = evalDeep(c.pos, ctx, boc); c.mwc2 = mwc(c.probs2, ctx); }
   set.sort((x, y) => y.mwc2 - x.mwc2);
   const sc = emgScale(ctx);
   const best = set[0], user = set.find(c => c.key === userKey) || null;

@@ -72,8 +72,9 @@ powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Generate  
 powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Category race     # score existing positions
 ```
 
-Baseline from 9 December 2026, with the network retrained on GNU Backgammon labels (see Architecture). Error rate =
-average equity loss x 500, lower is better; "matched" = chose GNU Backgammon's 2-ply best play. Seed 7 sets have 40
+Baseline from 9 December 2026, with the network retrained on GNU Backgammon labels (see Architecture); the bear-off
+against contact rows and midgame_s101 from 10 December, with the search two rolls ahead there. Error rate = average
+equity loss x 500, lower is better; "matched" = chose GNU Backgammon's 2-ply best play. Seed 7 sets have 40
 positions (prime 60), s101 sets 150 (bearoff_contact_s101 100: the seed repeats after that many). The old network's
 numbers on the same positions in brackets:
 
@@ -83,11 +84,12 @@ numbers on the same positions in brackets:
 | race | 19/40 / 4.0 (4.0) | 19/40 / 3.8 (3.8) |
 | race_s101 | 69/150 / 5.8 (6.3) | 69/150 / 7.1 (6.0) |
 | midgame (contact) | 28/40 / 5.2 (4.5) | 30/40 / 2.7 (2.7) |
-| midgame_s101 | 112/150 / 6.3 (6.9) | 121/150 / 3.0 (3.4) |
+| midgame_s101 | 116/150 / 5.6 (6.9) | 125/150 / 2.4 (3.4) |
 | prime | 38/60 / 8.9 (25.2) | 44/60 / 4.3 (11.5) |
 | prime_s101 | 39/60 / 10.6 (21.0) | 44/60 / 6.9 (19.9) |
-| bearoff_contact | 37/40 / 1.4 (3.4) | 37/40 / 1.4 (3.4) |
-| bearoff_contact_s101 | 82/100 / 6.6 (8.7) | 81/100 / 6.8 (8.5) |
+| bearoff_contact | 37/40 / 0.1 (3.4) | 37/40 / 0.1 (3.4) |
+| bearoff_contact_s101 | 91/100 / 0.7 (8.7) | 90/100 / 0.8 (8.5) |
+| bearoff_contact_s202 | 91/100 / 0.7 | 91/100 / 0.7 |
 | gammon_win (race) | 16/40 / 19.5 | 13/40 / 15.6 |
 | gammon_save (race) | 12/40 / 55.1 | 9/40 / 67.7 |
 
@@ -198,12 +200,16 @@ model, not the network's winning chances, so they didn't change.
   Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
   which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances.
 - Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move, except when bearing off against
-  contact (`bearoffContact`, `deepBoc`), where it searches like Perfect (~80 ms, in the worker); Perfect re-ranks the best
-  candidates one opponent roll ahead (2-ply) and uses the bear-off database. For the cube (`cubeDepth`) Hard looks one
-  roll ahead, Perfect two (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when
-  the human's turn begins and when Bert doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
-- Coach analysis: `analyzePlay` (2-ply ranking), `rollDetail`/`rollStories` (which opponent rolls punish the
-  played move), `explainMove` (rule-based "general principles").
+  contact (`bearoffContact`, `deepBoc`), where it searches like Perfect (in the worker); Perfect re-ranks the best
+  candidates one opponent roll ahead (2-ply) and uses the bear-off database. Bearing off against contact, Perfect,
+  Hard and the coach look two rolls ahead instead (`evalAfter3` via `evalDeep`: the opponent's reply, then the next
+  roll of the side that moved; ~130 ms, up to ~500 ms). One roll ahead missed which blots get hit (since 10 December
+  2026; rollouts of the disputed plays: error rate 4.9 -> 4.6, 32.7 -> 9.1, 26.6 -> 8.9 on seeds 7 / 101 / 202;
+  `setOpts({boc: '2ply'})` gives the old search). For the cube (`cubeDepth`) Hard looks one roll ahead, Perfect two
+  (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when the human's turn begins
+  and when Bert doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
+- Coach analysis: `analyzePlay` (2-ply ranking, 3-ply bearing off against contact), `rollDetail`/`rollStories`
+  (which opponent rolls punish the played move), `explainMove` (rule-based "general principles").
 
 **Background worker** (`Calc`): Perfect's search and the coach analysis run in a Web Worker built from the
 engine script's text. If workers are blocked it falls back to the main thread. Always call heavy engine
