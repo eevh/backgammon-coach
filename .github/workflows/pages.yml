@@ -1,0 +1,47 @@
+# Publishes the game on GitHub Pages: on every push to main (and by hand from the Actions tab) it runs the build and
+# engine checks, then serves build/backgammon.html as index.html. One-time setup in the repository on github.com:
+# Settings > Pages > Build and deployment > Source: "GitHub Actions".
+name: Publish to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# one deployment at a time; a newer push replaces a waiting one, but a running deployment finishes
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and check (build checks + engine checks)
+        run: npm test
+      - name: Put the game in the site folder
+        run: |
+          mkdir -p site
+          cp build/backgammon.html site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

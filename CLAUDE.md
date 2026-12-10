@@ -26,6 +26,7 @@ tests/engine/              Node checks: move generation, bear-off database, self
 tests/browser/             Playwright play-through on desktop, phone portrait and phone landscape
 tests/gnubg/               scores Bert's choices against GNU Backgammon: 2-ply ratings and rollouts (needs gnubg installed;
                            run_windows.ps1 on Windows)
+.github/workflows/pages.yml publishes the game on GitHub Pages (see Publishing)
 ```
 
 The single self-contained HTML file `build/backgammon.html` is the deliverable: it is what gets published and
@@ -43,6 +44,15 @@ Latin subset (such as ★ ✓ ≈) fall back to system fonts, as they did with G
 
 Keep the `<script id="bgEngineSrc">` element in `src/template.html`: the background worker is built from
 its text (see below). The split on 3 December 2026 was checked byte-identical to the original single file.
+
+## Publishing
+
+`.github/workflows/pages.yml` publishes the game on GitHub Pages. On every push to `main` (or by hand from the
+Actions tab) it runs `npm test`, then serves `build/backgammon.html` as `index.html`. One-time setup on github.com:
+create the repository (Pages is free for public repositories), push `main`, then go to Settings > Pages > Source and
+choose "GitHub Actions". The game is then at `https://<user>.github.io/<repo>/`. The browser play-through does not
+run there; run it locally before pushing. Keep the address once players use it: saved progress is stored per web
+address (see Known weaknesses).
 
 ## How to test
 
@@ -316,4 +326,4 @@ Play and controls
 - Improve the network further: gnubg 3-ply or rollout labels, more middle-game and gammon-race positions, more hidden
   units or separate race/contact nets, measuring every step with `tools/train/evaluate.sh` and `match.cjs`.
 - Rollouts in a worker for close decisions on Perfect and for the coach.
-- Host on GitHub Pages; optionally wrap as an Android app (WebView, built by GitHub Actions).
+- Optionally wrap as an Android app (WebView, built by GitHub Actions).

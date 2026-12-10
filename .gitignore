@@ -29,3 +29,6 @@ desktop.ini
 # Claude Code personal settings
 .claude/settings.local.json
 tools/train/data/
+
+# GitHub Pages site folder (made by .github/workflows/pages.yml)
+/site/
