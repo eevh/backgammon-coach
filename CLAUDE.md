@@ -262,6 +262,10 @@ Coach and ratings
   Expert only. Error rates are not scaled.
 - The level control is labelled "Level" (Beginner, Intermediate, Advanced, Expert): it sets the computer's strength and the
   coach's strictness together.
+- Three games in a row won at a level (counted across matches and reloads, in `ST.streak` in `bgcoach.settings`) make
+  the app ask, before the next game, whether to move up a level; three lost in a row, whether to move down. Never above
+  Expert or below Beginner. "Stay" resets the count, so the question comes back after three more; changing the level
+  by hand also resets it.
 - Badge on the board's bar for the last move: Best blue with a star (the coach's "Best move" uses the same blue) (one subtle pop, no pulsing), Good green,
   Inaccuracy amber, Blunder red. Hover or tap shows the played and stronger move.
   The badge ignores the pointer during the human's move (it must not block bar checkers).
@@ -277,7 +281,8 @@ Coach and ratings
 - Missed double: flagged once per game unless the cube changes.
 - Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
 - When the player can't move, the panel below the board says why (the bar's entry points are held, or every
-  landing point is held, naming the dice) and waits for an "End turn" button; the turn doesn't pass by itself.
+  landing point is held, naming the dice) and waits for a "Skip turn" button (there and on the board, over the
+  dice); the turn doesn't pass by itself.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
 - Statistics summary only at the end of the match, not after each game.
 
@@ -286,6 +291,8 @@ Play and controls
   was called Bert until 10 December 2026; the coach keeps its own role as the one who explains.)
 - Moving one checker with both dice at once (drag or select-then-click) is offered only when the order doesn't
   matter; when one order hits the computer on the way and the other doesn't, the player plays one die at a time.
+- A large gold Roll button sits in the middle of the board's right half (where your dice land) whenever you can
+  roll, besides the Roll button below the board. Gold, the board's highlight colour, so it stands out on the board.
 - A single click on a checker moves it by the higher die if legal, otherwise the other die. A right-click (mouse
   only; the board has no browser context menu) moves it by the lower die if legal, otherwise the other die.
   Dragging also works.
