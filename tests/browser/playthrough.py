@@ -3,7 +3,8 @@
 It clicks through everything a player can reach: rolling, moving checkers by click, right-click and drag
 (checking that a click uses the higher die and a right-click the lower), undo, doubling,
 taking and passing, blunder panels (including "Show stronger play" and "Take back"), game and match ends.
-It also checks that the board, score and main buttons stay on screen and that the page never scrolls, at each viewport.
+It also checks that the board, score and main buttons stay on screen and that the page never scrolls, at each viewport,
+and walks through the first-visit tour, the rules and the Help button.
 
 Setup once:  pip install playwright && python -m playwright install chromium
 Run:         python tests/browser/playthrough.py                 (desktop, phone portrait, phone landscape)
@@ -87,15 +88,15 @@ def run(name, opts, steps, level, seed):
                                  " return r.height > 0 && (r.bottom > innerHeight + 1 || r.top < -1); })()"):
                     stats['layout_problems'].add(f'buttons of "{t}" off screen')
                 bt = s['btns']
-                # a reload must not undo a decision: Bert's double is asked again, a rated move stays rated
-                if (t.startswith('Bert doubles') or t == 'That was a blunder') and rng.random() < 0.3:
+                # a reload must not undo a decision: the computer's double is asked again, a rated move stays rated
+                if (t.startswith('The computer doubles') or t == 'That was a blunder') and rng.random() < 0.3:
                     before = page.evaluate(SNAP)
                     page.reload()
                     page.wait_for_function("() => window.__bg && window.__bg.S.g && (!window.__bg.S.busy || document.getElementById('dialog').offsetParent)")
                     page.wait_for_timeout(300)
                     after = page.evaluate(SNAP); s2 = st()
                     stats['decision_reloads'] = stats.get('decision_reloads', 0) + 1
-                    if t.startswith('Bert doubles'):
+                    if t.startswith('The computer doubles'):
                         if s2['title'] != t or after['cube'] != before['cube'] or after['P'] != before['P']:
                             errors.append(f'reload during "{t}" lost the double: now "{s2["title"]}", cube {after["cube"]}')
                     elif after['dec'] != before['dec'] or after['score'] != before['score']:
@@ -250,7 +251,7 @@ def combined_move_check():
         page.reload(); page.wait_for_timeout(300)
         res = page.evaluate("""(blot) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
             P[13] = 5; P[6] = 5; P[8] = 3; P[24] = 2;                       // mine
-            P[26 + 6] = 5; P[26 + 8] = 3; P[26 + 24] = 2; P[26 + 11] = 4;   // Bert's
+            P[26 + 6] = 5; P[26 + 8] = 3; P[26 + 24] = 2; P[26 + 11] = 4;   // the computer's
             if (blot) P[26 + 13] = 1; else P[26 + 11]++;                    // his blot on my 12-point, or not
             S.g.P = P; S.g.phase = 'move'; S.g.dice = { side: 0, vals: [6, 1], used: [false, false] };
             B.startHumanMove([6, 1]); const d = B.destinations(13);
@@ -269,7 +270,7 @@ def combined_move_check():
 
 
 def resign_offer_check():
-    """Bert's offer to resign says what he concedes: the kind in the title, the points, the cube and the new score."""
+    """The computer's offer to resign says what it concedes: the kind in the title, the points, the cube and the new score."""
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -277,9 +278,9 @@ def resign_offer_check():
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(PAGE)
         page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"matchLength\":7}'); }")
-        for cube, score, want in [(1, [0, 0], ['a gammon', '2 points', 'You 2 – 0 Bert']), (2, [2, 1], ['a gammon', '4 points', 'cube 2', 'You 6 – 1 Bert'])]:
+        for cube, score, want in [(1, [0, 0], ['a gammon', '2 points', 'You 2 – 0 Computer']), (2, [2, 1], ['a gammon', '4 points', 'cube 2', 'You 6 – 1 Computer'])]:
             page.reload(); page.wait_for_timeout(300)
-            # you: 12 off and 3 left at home; Bert: all 15 on his 12-point, a race he can't win and a likely gammon
+            # you: 12 off and 3 left at home; the computer: all 15 on its 12-point, a race it can't win and a likely gammon
             page.evaluate("""([cube, score]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
                 P[0] = 12; P[1] = 2; P[2] = 1; P[26 + 12] = 15;
                 S.g.P = P; S.g.cube = cube; S.g.owner = cube > 1 ? 0 : -1; S.match.score = score; S.g.phase = 'cpu'; B.cpuTurn(); }""", [cube, score])
@@ -293,7 +294,114 @@ def resign_offer_check():
             for w in want:
                 if w not in text: errors.append(f'cube {cube}: {w!r} missing from the offer')
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  desktop: Bert's resign offer names the gammon, points, cube and new score")
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: the computer's resign offer names the gammon, points, cube and new score")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+def level_check():
+    """The level buttons read Beginner to Expert, and the coach rates moves more leniently at lower levels."""
+    errors = []
+    want = {  # equity lost -> rating, per level (Expert uses the usual 0.04 / 0.08, Beginner three times that)
+        'perfect': ['best', 'inaccuracy', 'blunder', 'blunder', 'blunder'],
+        'hard': ['best', 'good', 'inaccuracy', 'blunder', 'blunder'],
+        'medium': ['best', 'good', 'inaccuracy', 'blunder', 'blunder'],
+        'easy': ['best', 'good', 'good', 'inaccuracy', 'blunder'],
+    }
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**VIEWPORTS['desktop'])
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }"); page.reload(); page.wait_for_timeout(300)
+        names = page.evaluate("[...document.querySelectorAll('.seg label span')].map(s => s.textContent)")
+        if names != ['Beginner', 'Intermediate', 'Advanced', 'Expert']: errors.append(f'level names {names}')
+        for lvl, exp in want.items():
+            page.click(f'input[name=lvl][value={lvl}]', force=True)
+            got = page.evaluate("() => [0.003, 0.05, 0.1, 0.2, 0.3].map(x => window.__bg.severity(x))")
+            if got != exp: errors.append(f'{lvl}: {got}, expected {exp}')
+        if page.evaluate("JSON.parse(localStorage.getItem('bgcoach.settings')).level") != 'easy': errors.append('level not saved')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: levels Beginner to Expert, ratings scaled by level")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+def onboarding_check(name, opts):
+    """A first visit shows the tour (forwards, backwards, closable), then asks about the rules, which step through
+    with a board picture; a returning player sees neither, and Help brings both back."""
+    errors = []
+    FITS = """(sels) => { const out = []; for (const sel of sels) for (const el of document.querySelectorAll(sel)) {
+        if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') continue;
+        const r = el.getBoundingClientRect(); if (!r.width) continue;
+        if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(sel); }
+      if (document.documentElement.scrollHeight > innerHeight + 1) out.push('page scrolls');
+      return out; }"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate('localStorage.clear()'); page.reload()
+        try: page.wait_for_selector('#tour .card', state='visible', timeout=3000)
+        except Exception: errors.append('no tour on a first visit')
+        n = page.evaluate('window.__bg.TOUR.steps.length') if not errors else 0
+        titles = []
+        for i in range(n):
+            page.wait_for_timeout(330)   # the drawer slides in for some steps
+            st = page.evaluate("() => ({ i: window.__bg.TOUR.i, t: document.getElementById('tourTitle').textContent, hole: !document.getElementById('tour').classList.contains('nohole') })")
+            if st['i'] != i: errors.append(f'tour step {i + 1}: at step {st["i"] + 1}')
+            titles.append(st['t'])
+            bad = page.evaluate(FITS, ['#tour .card', '#tour .card .btn', '#tour .hole'] if st['hole'] else ['#tour .card', '#tour .card .btn'])
+            if bad: errors.append(f'tour step {i + 1} ({st["t"]}): off screen: {bad}')
+            if i == 2:   # one step back and forwards again
+                page.click('#tourBack'); page.wait_for_timeout(330)
+                if page.evaluate('window.__bg.TOUR.i') != 1: errors.append('Back did not go back')
+                page.click('#tourNext'); page.wait_for_timeout(330)
+            page.click('#tourNext')
+        page.wait_for_timeout(200)
+        if page.is_visible('#tour'): errors.append('tour still open after Finish')
+        if page.evaluate("localStorage.getItem('bgcoach.intro')") != '1': errors.append('tour not remembered')
+        if 'learn the rules' not in (page.inner_text('#dlgTitle') if page.is_visible('#dialog') else ''): errors.append('no rules question after the tour')
+        else:
+            page.click('#dialog .acts >> text=Explain the rules')
+            rn = page.evaluate('window.__bg.RULES.length')
+            for i in range(rn):
+                page.wait_for_timeout(60)
+                want = page.evaluate(f'window.__bg.RULES[{i}]')
+                if page.inner_text('#dlgTitle') != want['title']: errors.append(f'rules step {i + 1}: title {page.inner_text("#dlgTitle")!r}')
+                if bool(want['board']) != (page.locator('#dialog svg.mini').count() == 1): errors.append(f'rules step {i + 1}: board picture missing')
+                bad = page.evaluate(FITS, ['#dialog .acts .btn'])
+                if bad: errors.append(f'rules step {i + 1}: buttons off screen')
+                if i == 1:
+                    page.keyboard.press('ArrowLeft'); page.wait_for_timeout(60)
+                    if page.inner_text('#dlgTitle') != page.evaluate('window.__bg.RULES[0].title'): errors.append('ArrowLeft did not go back in the rules')
+                    page.keyboard.press('ArrowRight'); page.wait_for_timeout(60)
+                last = page.inner_text('#dialog .acts .btn.primary')
+                if (i == rn - 1) != (last == 'Start playing'): errors.append(f'rules step {i + 1}: button {last!r}')
+                page.click('#dialog .acts .btn.primary')
+            page.wait_for_timeout(100)
+            if page.is_visible('#dialog'): errors.append('rules still open after Start playing')
+        page.reload(); page.wait_for_timeout(700)
+        if page.is_visible('#tour') or page.is_visible('#dialog'): errors.append('tour or question shown again after a reload')
+        # closing the tour with the cross also asks about the rules; Help brings the tour back without the question
+        page.evaluate('localStorage.clear()'); page.reload()
+        page.wait_for_selector('#tour .card', state='visible', timeout=3000)
+        page.click('#tourNext'); page.wait_for_timeout(330); page.click('#tourClose'); page.wait_for_timeout(200)
+        if page.is_visible('#tour'): errors.append('the cross did not close the tour')
+        if not page.is_visible('#dialog') or 'learn the rules' not in page.inner_text('#dlgTitle'): errors.append('no rules question after closing the tour')
+        else: page.click('#dialog .acts >> text=No, thanks')
+        if page.is_visible('#btnDrawer'): page.click('#btnDrawer'); page.wait_for_timeout(300)
+        page.click('#btnHelp'); page.wait_for_timeout(150)
+        page.click('#dialog .acts >> text=Tour of the screen'); page.wait_for_timeout(400)
+        if not page.is_visible('#tour .card') or page.evaluate('window.__bg.TOUR.i') != 0: errors.append('Help did not start the tour')
+        page.keyboard.press('Escape'); page.wait_for_timeout(200)
+        if page.is_visible('#tour') or page.is_visible('#dialog'): errors.append('Escape: tour still open, or the rules question came after a tour from Help')
+        # someone who played before the tour existed doesn't get it
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"level\":\"hard\"}'); }"); page.reload(); page.wait_for_timeout(700)
+        if page.is_visible('#tour'): errors.append('tour shown to a returning player')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: first-visit tour ({len(titles)} steps), rules question and rules, Help")
     for e in errors: print('      error:', e)
     return not errors
 
@@ -306,6 +414,7 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [combined_move_check(), resign_offer_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results = [combined_move_check(), resign_offer_check(), level_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

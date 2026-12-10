@@ -676,21 +676,21 @@ const PT_VAL = { 5: 3, 4: 2.4, 7: 2.2, 6: 2, 20: 2.2, 3: 1.6, 21: 1.6, 18: 1.5, 
 function ptVal(i) { return PT_VAL[i] || 0.7; }
 function ptName(i) {
   if (i === 7) return 'bar point (7-point)';
-  if (i === 20) return '20-point (Bert’s 5-point)';
-  if (i === 18) return '18-point (Bert’s bar point)';
+  if (i === 20) return '20-point (the computer’s 5-point)';
+  if (i === 18) return '18-point (the computer’s bar point)';
   return i + '-point';
 }
 function joinList(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 function pct(x) { return (x * 100).toFixed(1) + '%'; }
 function makeText(i) {
-  if (i === 5) return 'makes your 5-point, the most valuable point on the board: it blocks Bert’s back checkers and gives your builders a safe landing spot.';
-  if (i === 4) return 'makes your 4-point, a key home-board point that blocks Bert and makes your future hits stronger.';
-  if (i === 7) return 'makes your bar point, extending your blockade so Bert’s back checkers can’t simply run with 6s.';
+  if (i === 5) return 'makes your 5-point, the most valuable point on the board: it blocks the computer’s back checkers and gives your builders a safe landing spot.';
+  if (i === 4) return 'makes your 4-point, a key home-board point that blocks the computer and makes your future hits stronger.';
+  if (i === 7) return 'makes your bar point, extending your blockade so the computer’s back checkers can’t simply run with 6s.';
   if (i === 6) return 'makes your 6-point, the anchor of your home board and your blockade.';
-  if (i === 20) return 'makes an anchor on your 20-point (Bert’s 5-point), the best defensive anchor: your back checkers get a safe base Bert can’t easily prime.';
-  if (i >= 18) return 'makes an anchor on your ' + i + '-point, giving your back checkers a safe base inside Bert’s territory.';
+  if (i === 20) return 'makes an anchor on your 20-point (the computer’s 5-point), the best defensive anchor: your back checkers get a safe base the computer can’t easily prime.';
+  if (i >= 18) return 'makes an anchor on your ' + i + '-point, giving your back checkers a safe base inside the computer’s territory.';
   if (i <= 3) return 'makes your ' + i + '-point, another closed home-board point, so a checker you hit has a harder time coming back in.';
-  return 'makes your ' + i + '-point, a blocking point that restricts Bert’s back checkers.';
+  return 'makes your ' + i + '-point, a blocking point that restricts the computer’s back checkers.';
 }
 function explainMove(Pb, U, B, ctx) {
   const fu = feats(U.pos), fb = feats(B.pos);
@@ -701,8 +701,8 @@ function explainMove(Pb, U, B, ctx) {
     const hs = (B.steps || []).filter(s => s[2]).map(s => s[1]);
     const where = hs.length ? ' on your ' + joinList(hs.map(h => h + '-point')) : '';
     const gain = fb.opip - fu.opip;
-    let t = `The stronger play hits${hitsB > 1 ? ' ' + hitsB + ' of Bert’s checkers' : ' one of Bert’s checkers'}${where}. That costs Bert about ${Math.max(gain, 1)} pips and he must use part of his next roll just to re-enter.`;
-    if (fb.home >= 3) t += ` With ${fb.home} home-board points made, he may not come in at all.`;
+    let t = `The stronger play hits${hitsB > 1 ? ' ' + hitsB + ' of the computer’s checkers' : ' one of the computer’s checkers'}${where}. That costs the computer about ${Math.max(gain, 1)} pips and it must use part of its next roll just to re-enter.`;
+    if (fb.home >= 3) t += ` With ${fb.home} home-board points made, it may not come in at all.`;
     R.push({ s: 3 + 0.5 * (hitsB - hitsU), t });
   }
   const dShots = fu.shots - fb.shots;
@@ -710,20 +710,20 @@ function explainMove(Pb, U, B, ctx) {
     const bl = fu.hitPts.length ? fu.hitPts : fu.blots;
     const desc = bl.length === 1 ? `a blot on your ${ptName(bl[0])}` : `blots on your ${joinList(bl.map(x => x + '-point'))}`;
     const lose = 25 - Math.min.apply(null, bl);
-    let t = `Your move leaves ${desc} that Bert hits with ${fu.shots} of 36 rolls (${Math.round(fu.shots / 36 * 100)}%). ` +
+    let t = `Your move leaves ${desc} that the computer hits with ${fu.shots} of 36 rolls (${Math.round(fu.shots / 36 * 100)}%). ` +
       (lose >= 7 ? `A hit there sends the checker all the way back, costing you ${lose} pips. ` : '') +
       (fb.shots === 0 ? 'The stronger play leaves no blot that is costly to lose.' : `The stronger play cuts that to ${fb.shots} rolls.`);
-    if (fu.oppHome >= 3) t += ` Getting hit is expensive now: Bert already has ${fu.oppHome} home-board points, so coming back in is hard.`;
+    if (fu.oppHome >= 3) t += ` Getting hit is expensive now: the computer already has ${fu.oppHome} home-board points, so coming back in is hard.`;
     else if (fu.pip < fu.opip - 15) t += ' You lead the race, so there is no reason to take risks.';
     if (hitsU > hitsB) t = 'Your hit is too loose here. ' + t;
     R.push({ s: 1 + dShots / 5 + (fu.oppHome >= 3 ? 0.6 : 0), t });
   } else if (dShots <= -6 && fb.oppHome <= 2) {
-    R.push({ s: 0.4, t: `The stronger play accepts more risk (${fb.shots} dangerous shots instead of ${fu.shots}). That is fine here because Bert’s home board is weak, so being hit costs little, and the play gains more than it risks.` });
+    R.push({ s: 0.4, t: `The stronger play accepts more risk (${fb.shots} dangerous shots instead of ${fu.shots}). That is fine here because the computer’s home board is weak, so being hit costs little, and the play gains more than it risks.` });
   }
   if (fu.contact) {
     for (let k = 1; k <= 3; k++) {
       if (U.pos[k] > Pb[k] && (U.pos[k] === 1 || U.pos[k] >= 3) && B.pos[k] <= Pb[k] && !f0.made.has(k) && !(U.pos[51] > Pb[51])) {
-        R.push({ s: 1.1, t: `Your move sends a checker deep to your ${k}-point. Down there it is out of play: it can no longer help block Bert or make more useful points.` });
+        R.push({ s: 1.1, t: `Your move sends a checker deep to your ${k}-point. Down there it is out of play: it can no longer help block the computer or make more useful points.` });
         break;
       }
     }
@@ -745,13 +745,13 @@ function explainMove(Pb, U, B, ctx) {
     let trapped = U.pos[51] > 0 || B.pos[51] > 0;
     for (let j = 1; j <= 24; j++) if (B.pos[26 + j] && 25 - j < fb.prime.lo) trapped = true;
     if (trapped) R.push({ s: 1 + 0.8 * (fb.prime.len - fu.prime.len) + (fb.prime.len >= 5 ? 1 : 0),
-      t: `The stronger play builds a ${fb.prime.len}-point prime (your ${fb.prime.hi}- to ${fb.prime.lo}-points in a row). A wall of consecutive points traps Bert’s checkers behind it.` });
+      t: `The stronger play builds a ${fb.prime.len}-point prime (your ${fb.prime.hi}- to ${fb.prime.lo}-points in a row). A wall of consecutive points traps the computer’s checkers behind it.` });
   }
   if (fb.oppBar > 0 && fb.home > fu.home) {
-    R.push({ s: 1.8, t: `With one of Bert’s checkers on the bar, every closed home point matters: the stronger play leaves you a ${fb.home}-point board, yours only ${fu.home}.` });
+    R.push({ s: 1.8, t: `With one of the computer’s checkers on the bar, every closed home point matters: the stronger play leaves you a ${fb.home}-point board, yours only ${fu.home}.` });
   }
   if (fu.contact && fb.back < fu.back && fb.contact) {
-    R.push({ s: 1.2, t: 'The stronger play escapes a back checker. Checkers left behind in Bert’s home board risk getting trapped as he builds his blockade.' });
+    R.push({ s: 1.2, t: 'The stronger play escapes a back checker. Checkers left behind in the computer’s home board risk getting trapped as it builds its blockade.' });
   }
   if (fu.contact && !fb.contact) {
     const lead = fb.opip - fb.pip;
@@ -775,7 +775,7 @@ function explainMove(Pb, U, B, ctx) {
   if (wg >= 0.03 && ctx.myAway > ctx.cube) R.push({ s: wg * 22, t: `The stronger play keeps more gammon chances: ${pct(B.probs[1])} instead of ${pct(U.probs[1])}.` });
   R.sort((x, y) => y.s - x.s);
   const reasons = R.slice(0, 3).map(r => r.t);
-  if (!reasons.length) reasons.push('The difference is positional. Looking ahead at Bert’s best replies, the stronger play keeps a better structure: more useful builders and fewer awkward rolls next turn.');
+  if (!reasons.length) reasons.push('The difference is positional. Looking ahead at the computer’s best replies, the stronger play keeps a better structure: more useful builders and fewer awkward rolls next turn.');
   return reasons;
 }
 

@@ -1,7 +1,7 @@
 # Backgammon Coach
 
-A browser backgammon game whose purpose is to make the human player better. You play **Bert**, a computer
-opponent with four strengths (Easy, Medium, Hard, Perfect). A coach rates every checker play and cube decision,
+A browser backgammon game whose purpose is to make the human player better. You play the computer
+(until 10 December 2026 called Bert), at four levels (Beginner, Intermediate, Advanced, Expert). A coach rates every checker play and cube decision,
 stops the game on blunders and explains what went wrong and why. Matches go to 5 points by default, with the
 doubling cube and the Crawford rule. Everything runs locally in the browser: no server, no external API calls.
 
@@ -24,7 +24,7 @@ tools/train/               retrains the network on GNU Backgammon labels and sco
 tests/build/               checks that every part and font is inlined unchanged and nothing external is referenced
 tests/engine/              Node checks: move generation, bear-off database, self-play at every level
 tests/browser/             Playwright play-through on desktop, phone portrait and phone landscape
-tests/gnubg/               scores Bert's choices against GNU Backgammon: 2-ply ratings and rollouts (needs gnubg installed;
+tests/gnubg/               scores the computer's choices against GNU Backgammon: 2-ply ratings and rollouts (needs gnubg installed;
                            run_windows.ps1 on Windows)
 .github/workflows/pages.yml publishes the game on GitHub Pages (see Publishing)
 ```
@@ -179,7 +179,7 @@ model, not the network's winning chances, so they didn't change.
 
 **Engine** (`src/engine.js`, inlined as `<script id="bgEngineSrc">`, exported as `window.BGEngine`, and as a CommonJS module for Node):
 - Position: `Int8Array(52)`. `[0..25]` is the side to move, `[26..51]` the opponent, each in its own numbering:
-  index 0 = borne off, 1..24 = points (moving towards 0), 25 = bar. Bert's point j is the human's point 25 - j.
+  index 0 = borne off, 1..24 = points (moving towards 0), 25 = bar. The computer's point j is the human's point 25 - j.
 - `genMoves` returns unique resulting positions with their steps; it enforces "use both dice / the larger die".
 - Evaluation: a neural network, 209 inputs, 80 hidden, 5 outputs (win, win gammon, win backgammon, lose gammon, lose
   backgammon) for the side that just moved. `encode` builds the inputs: 201 board inputs, plus 8 prime and timing
@@ -209,7 +209,8 @@ model, not the network's winning chances, so they didn't change.
 - Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE` (fitted to Tom
   Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
   which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances.
-- Levels (`LEVELS`): Easy and Medium add noise; Hard plays the top 0-ply move, except when bearing off against
+- Levels (`LEVELS`, keys `easy`, `medium`, `hard`, `perfect`, shown as Beginner, Intermediate, Advanced, Expert;
+  the code and test scripts use the keys, and "Hard" / "Perfect" in this file mean those keys): Easy and Medium add noise; Hard plays the top 0-ply move, except when bearing off against
   contact (`bearoffContact`, `deepBoc`), where it searches like Perfect (in the worker); Perfect re-ranks the best
   candidates one opponent roll ahead (2-ply) and uses the bear-off database. Bearing off against contact, Perfect,
   Hard and the coach look two rolls ahead instead (`evalAfter3` via `evalDeep`: the opponent's reply, then the next
@@ -217,7 +218,7 @@ model, not the network's winning chances, so they didn't change.
   2026; rollouts of the disputed plays: error rate 4.9 -> 4.6, 32.7 -> 9.1, 26.6 -> 8.9 on seeds 7 / 101 / 202;
   `setOpts({boc: '2ply'})` gives the old search). For the cube (`cubeDepth`) Hard looks one roll ahead, Perfect two
   (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when the human's turn begins
-  and when Bert doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
+  and when the computer doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
 - Coach analysis: `analyzePlay` (2-ply ranking, 3-ply bearing off against contact), `rollDetail`/`rollStories`
   (which opponent rolls punish the played move), `explainMove` (rule-based "general principles").
 
@@ -227,7 +228,7 @@ functions through `Calc.call(name, args)`.
 
 **Interface** (`src/ui.js`, styles in `src/styles.css`, markup in `src/template.html`): SVG board, state in `S` (`S.g` game, `S.match`, `S.ts` turn state, `S.stats`, `S.gstats`).
 Every await goes through `hold()`; starting a new match bumps `EPOCH` so in-flight flows (animations,
-Bert thinking, open panels) never resume. Test hook: `window.__bg`.
+the computer thinking, open panels) never resume. Test hook: `window.__bg`.
 
 **Saved in the browser** (localStorage): `bgcoach.game` (the match in progress, see below), `bgcoach.settings`, `bgcoach.practice` (saved blunders and progress),
 `bgcoach.stats` (all-time and per-day error rates, Best-streak record). Settings > Your progress exports all three
@@ -235,22 +236,37 @@ as one JSON file (`{app: 'bgcoach', v: 1, settings, practice, stats}`) and impor
 what the browser has; the current match goes on. The play-through checks the round trip on every viewport.
 The match in progress (`saveGame`/`restoreGame` in ui.js) is saved at calm moments (a game's start, the start of each
 turn, after the player's roll, so a reload can't reroll the dice) and whenever a decision is made, so a reload can't undo
-one: the player's finished move and its rating, Bert's double (a reload asks the same question again), the player's take
-or pass, Bert's take. A reload goes back to the last of these and replays the flow from there; a half-played move starts
+one: the player's finished move and its rating, the computer's double (a reload asks the same question again), the player's take
+or pass, the computer's take. A reload goes back to the last of these and replays the flow from there; a half-played move starts
 over with the same dice. Practice never overwrites it; a finished match removes it. The play-through reloads at random
-moments and during Bert's doubles and blunder explanations, and fails if a decision or the position changes.
+moments and during the computer's doubles and blunder explanations, and fails if a decision or the position changes.
+`bgcoach.intro` remembers that the first-visit tour was seen ('tour' while it runs, so a reload shows it again; '1'
+after). It is not exported. Browsers that already have any other `bgcoach.*` key get '1' without a tour.
+
+**First visit** (`startTour`, `showRules`, `openHelp` in ui.js): a tour of the screen (`tourSteps`: a card next to a
+highlighted part, a dimmed rest; on narrow screens it opens the drawer for the parts in it), then a question whether to
+explain the rules; yes opens `RULES`, step-by-step lessons each with a board picture drawn by `miniBoard` (same
+drawing as the real board, `boardBaseSVG`). The **?** button (Help) offers both again. The play-through walks through
+all of it on every viewport (`onboarding_check`).
 
 ## Product decisions (keep these unless the owner asks otherwise)
 
 Coach and ratings
-- Move rating by equity loss: Best < 0.005, Good < 0.04, Inaccuracy < 0.08, Blunder otherwise.
+- Move rating by equity loss: Best < 0.005, Good < 0.04, Inaccuracy < 0.08, Blunder otherwise, at Expert level. The level
+  also sets how strictly the coach judges (since 10 December 2026): Good and Inaccuracy thresholds are multiplied by
+  `STRICT` (Expert 1, Advanced 1.5, Intermediate 2, Beginner 3; Best stays 0.005). The same factor applies to cube
+  decisions, practice answers ("correct" within 0.02 x factor), and so to what stops the game and what is saved for
+  practice. A lenient Good says what an expert would call it. Missed "free" or "good moment" doubles are flagged at
+  Expert only. Error rates are not scaled.
+- The level control is labelled "Level" (Beginner, Intermediate, Advanced, Expert): it sets the computer's strength and the
+  coach's strictness together.
 - Badge on the board's bar for the last move: Best blue with a star (the coach's "Best move" uses the same blue) (one subtle pop, no pulsing), Good green,
   Inaccuracy amber, Blunder red. Hover or tap shows the played and stronger move.
   The badge ignores the pointer during the human's move (it must not block bar checkers).
 - Best-move streak shown inside the badge from 2 in a row; personal record saved.
 - Blunder (and cube blunder) explanations open as a modal on top of the board. "Show stronger play" and the
   clickable rolls shrink the modal to a bar so the board is visible.
-- Explanations come first from the roll-by-roll analysis ("after your play, Bert hits you with ..."), then
+- Explanations come first from the roll-by-roll analysis ("after your play, the computer hits you with ..."), then
   rule-based "general principles". Only mention blocking points when an opponent checker is still behind them.
 - Score-aware: no gammon advice when a gammon can't change the match result; no doubling when one game wins it.
 - Racing to save a gammon is coached like any other move. (Until 4 December 2026 it showed a grey "Hard to judge"
@@ -262,25 +278,30 @@ Coach and ratings
 - Statistics summary only at the end of the match, not after each game.
 
 Play and controls
-- The computer is called Bert; use "he/his".
+- The opponent has no name: "the computer" in text ("it/its"), "Computer" in the score and the move list. (It
+  was called Bert until 10 December 2026; the coach keeps its own role as the one who explains.)
 - Moving one checker with both dice at once (drag or select-then-click) is offered only when the order doesn't
-  matter; when one order hits Bert on the way and the other doesn't, the player plays one die at a time.
+  matter; when one order hits the computer on the way and the other doesn't, the player plays one die at a time.
 - A single click on a checker moves it by the higher die if legal, otherwise the other die. A right-click (mouse
   only; the board has no browser context menu) moves it by the lower die if legal, otherwise the other die.
   Dragging also works.
   Hovering a checker highlights its destinations.
 - Dice of the last roll stay visible until the next roll. Move list newest first; each row starts with a checker in
-  that side's colour, and Bert's rows are tinted red with a red left edge, so your moves and his are told apart at a glance.
+  that side's colour, and the computer's rows are tinted red with a red left edge, so your moves and the computer's are told apart at a glance.
   Marks after your moves: Best a blue double checkmark (the badge's blue), Good a green checkmark, Inaccuracy ?,
   Blunder ??.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
-- Resign: single / gammon / backgammon; Bert may decline. Bert offers to resign when he can't win, conceding the
+- Resign: single / gammon / backgammon; the computer may decline. The computer offers to resign when it can't win, conceding the
   most likely result (never more than the human needs for the match); the human may decline and play on.
-  His offer names what he concedes in the title ("Bert offers to resign a gammon") and shows the points large, the
-  cube ("Gammon × cube 2"), the three kinds with their points and his offer marked, and the score if you accept.
-- Bert's double and his offer to resign open as a modal on the board, with "Look at the board" (shrinks it to a bar
+  Its offer names what it concedes in the title ("The computer offers to resign a gammon") and shows the points large, the
+  cube ("Gammon × cube 2"), the three kinds with their points and its offer marked, and the score if you accept.
+- The computer's double and its offer to resign open as a modal on the board, with "Look at the board" (shrinks it to a bar
   under the board, answer buttons still there) so the position can be studied before answering.
 - Reloading the page keeps the match in progress.
+- First visit: a tour of the screen, steps forwards and backwards (buttons or arrow keys), closable at any moment
+  (cross or Escape). When it ends or is closed, a dialog asks whether to explain the rules; the rules are step-by-step
+  lessons for beginners with a board picture where it helps. Both come back from the **?** (Help) button; a tour
+  started from Help doesn't ask about the rules again.
 - Practice: only blunders are saved, at most 15 per kind of mistake. The Practice button shows a dot, not a
   count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
   play is hidden unless the player chooses to see it (then the attempt doesn't count).
@@ -301,7 +322,7 @@ Play and controls
   timing model fitted to gnubg 2-ply labels (both learned gnubg's noise), and skipping Perfect's 2-ply in races with
   gammon chances (better on seed 7, worse on 150 seed-101 positions). Next real step: rollout-labelled training data.
 - Prime positions were the weakest checker play (`make_positions.cjs prime`: a 5- or 6-point prime holding one or two
-  of Bert's checkers, short timing): with the old network the coach scored 11.5 and 20.4 against gnubg 2-ply (seeds
+  of the computer's checkers, short timing): with the old network the coach scored 11.5 and 20.4 against gnubg 2-ply (seeds
   7 / 101), breaking the prime to stay safe where keeping it and leaving shots is right, and it rated gnubg's correct
   play a blunder in 13 of 39 disputed positions. The retrained network scores 5.3 and 3.1 (rollouts: 16.2 / 12.0, was
   31.6 / 42.3), still above the midgame error rate; it calls the rollout-confirmed play a blunder in 1 of 20 disputed
