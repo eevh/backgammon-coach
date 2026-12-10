@@ -387,7 +387,7 @@ def level_offer_check():
 
 def no_move_check(name, opts):
     """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for Skip turn,
-    which is also on the board over the dice. Before that: the large Roll button on the board, centred on its right half."""
+    which is also on the board, just below the dice. Before that: the large Roll button on the board, centred on its right half."""
     errors = []
     cases = [  # your position (index: count), the computer's (its own numbering), dice, words the explanation must contain
         ({25: 1, 6: 5, 8: 3, 13: 4, 24: 2}, {6: 4, 3: 2, 12: 5, 8: 4}, [6, 3], ['on the bar', '19-point', '22-point']),
@@ -406,6 +406,13 @@ def no_move_check(name, opts):
         if not geo['vis'] or geo['text'] != 'Roll': errors.append(f'board Roll button: {geo}')
         elif not (690 < geo['x'] < 706 and 335 < geo['y'] < 355 and geo['l'] > 574 and geo['r'] < 822 and geo['h'] >= 40):
             errors.append(f'board Roll button not centred on the right half or too small: {geo}')
+        # its two dice take turns to turn onto a new side every 0.5 s: within 1.5 s both must have changed
+        seen = []
+        for _ in range(15):
+            seen.append(page.evaluate("[...document.querySelectorAll('#bRoll .dz')].map(d => d.querySelectorAll('circle').length)"))
+            page.wait_for_timeout(100)
+        if any(len(f) != 2 for f in seen) or len({f[0] for f in seen}) < 2 or len({f[1] for f in seen}) < 2:
+            errors.append(f"board Roll button's dice didn't both turn onto a new side: {seen}")
         page.click('#bRoll')
         try: page.wait_for_function("() => window.__bg.S.g.phase !== 'opening'", timeout=8000)
         except Exception: errors.append('the board Roll button did not roll')
@@ -425,10 +432,10 @@ def no_move_check(name, opts):
                 if w not in text: errors.append(f'{dice}: {w!r} missing from {text!r}')
             btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline .acts button')].map(b => b.textContent)")
             if btns != ['Skip turn']: errors.append(f'{dice}: buttons {btns}')
-            # Skip turn on the board too, over the dice (their centre is at x 698, y 345 of the board's 1000 x 690)
+            # Skip turn on the board too, just below the dice so they stay readable (the dice span y 318-372 of the board's 690)
             sk = page.evaluate("""() => { const b = document.getElementById('board').getBoundingClientRect(), e = document.getElementById('bSkip'), r = e.getBoundingClientRect();
-                return { vis: !e.hidden && r.width > 0, x: ((r.left + r.right) / 2 - b.left) / b.width * 1000, y: ((r.top + r.bottom) / 2 - b.top) / b.height * 690 }; }""")
-            if not sk['vis'] or not (680 < sk['x'] < 716 and 330 < sk['y'] < 360): errors.append(f'{dice}: Skip turn not over the dice on the board: {sk}')
+                return { vis: !e.hidden && r.width > 0, x: ((r.left + r.right) / 2 - b.left) / b.width * 1000, top: (r.top - b.top) / b.height * 690, lines: Math.round(r.height / parseFloat(getComputedStyle(e).lineHeight || 20)) }; }""")
+            if not sk['vis'] or not (680 < sk['x'] < 716 and 372 <= sk['top'] < 400): errors.append(f'{dice}: Skip turn not just below the dice on the board: {sk}')
             if page.is_visible('#bRoll'): errors.append(f"{dice}: board Roll button shown while the player can't move")
             page.wait_for_timeout(1800)   # it waits for the player, it doesn't move on by itself
             if page.evaluate('window.__bg.S.g.phase') != 'move': errors.append(f'{dice}: the turn ended without Skip turn')
