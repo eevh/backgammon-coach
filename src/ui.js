@@ -436,6 +436,7 @@ function restoreGame() {
     S.lastCpu = d.lastCpu ? { P: Int8Array.from(d.lastCpu.P), steps: d.lastCpu.steps } : null;
     S.streak = d.streak || 0; S.ts = null; S.rating = null;
     $('log').innerHTML = d.log || '';
+    for (const li of $('log').children) { const w = li.querySelector('.who'); if (w && !li.className) li.className = w.textContent === 'You' ? 'me' : 'bert'; }   // saved before rows had a side
     lastHumanLi = [...$('log').children].find(li => !li.dataset.cube && li.querySelector('.who') && li.querySelector('.who').textContent === 'You' && li.querySelector('.dice').textContent) || null;
     coachReset(); updateScore(); updateStats(); render(); updateUI();
     const g = S.g, ph = g.phase, dice = d.dice;
@@ -1438,7 +1439,7 @@ async function endGame(winner, pts, how) {
 let lastHumanLi = null;
 function logSep(text) { const li = document.createElement('li'); li.className = 'sep'; li.textContent = text; $('log').prepend(li); scrollLog(); }
 function logLine(side, dice, text, mark, isCube) {
-  const li = document.createElement('li');
+  const li = document.createElement('li'); li.className = side === 0 ? 'me' : 'bert';
   li.innerHTML = `<span class="who">${side === 0 ? 'You' : 'Bert'}</span><span class="dice">${esc(dice)}</span><span class="what">${esc(text)}</span><span class="mk ${mark ? mark[1] : ''}" title="${mark ? mark[2] : ''}">${mark ? mark[0] : ''}</span>`;
   $('log').prepend(li); scrollLog(); if (isCube) li.dataset.cube = '1';
   return li;

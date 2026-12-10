@@ -253,7 +253,8 @@ Play and controls
   only; the board has no browser context menu) moves it by the lower die if legal, otherwise the other die.
   Dragging also works.
   Hovering a checker highlights its destinations.
-- Dice of the last roll stay visible until the next roll. Move list newest first.
+- Dice of the last roll stay visible until the next roll. Move list newest first; each row starts with a checker in
+  that side's colour, and Bert's rows are tinted red with a red left edge, so your moves and his are told apart at a glance.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; Bert may decline. Bert offers to resign when he can't win, conceding the
   most likely result (never more than the human needs for the match); the human may decline and play on.

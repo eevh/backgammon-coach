@@ -1,5 +1,5 @@
 :root{
-  --bg:#E2E8EA; --surface:#F6F8F8; --surface-2:#EAF0F1; --ink:#13222A; --muted:#51616A; --line:#C4CFD3;
+  --bert-row:rgba(162,38,59,.08); --bert-ink:#A2263B; --bg:#E2E8EA; --surface:#F6F8F8; --surface-2:#EAF0F1; --ink:#13222A; --muted:#51616A; --line:#C4CFD3;
   --primary:#1B4A5C; --primary-hover:#143A49; --on-primary:#F5FAFB;
   --good:#22765B; --best:#2468B8; --warn:#9A6208; --bad:#AE2139; --focus:#1C6FA0;
   --shadow:0 1px 2px rgba(19,34,42,.08), 0 10px 28px rgba(19,34,42,.10);
@@ -12,7 +12,7 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --bg:#0B171D; --surface:#12222A; --surface-2:#182C35; --ink:#E1E9EC; --muted:#93A5AD; --line:#28424D;
+    --bert-row:rgba(226,90,112,.13); --bert-ink:#F28C9C; --bg:#0B171D; --surface:#12222A; --surface-2:#182C35; --ink:#E1E9EC; --muted:#93A5AD; --line:#28424D;
     --primary:#2A7189; --primary-hover:#33829D; --on-primary:#F4FAFC;
     --good:#4DB792; --best:#6DB3F0; --warn:#E2A945; --bad:#EA647D; --focus:#6DB9E6;
     --shadow:0 1px 2px rgba(0,0,0,.35), 0 12px 32px rgba(0,0,0,.4);
@@ -20,7 +20,7 @@
   }
 }
 :root[data-theme="dark"]{
-  --bg:#0B171D; --surface:#12222A; --surface-2:#182C35; --ink:#E1E9EC; --muted:#93A5AD; --line:#28424D;
+  --bert-row:rgba(226,90,112,.13); --bert-ink:#F28C9C; --bg:#0B171D; --surface:#12222A; --surface-2:#182C35; --ink:#E1E9EC; --muted:#93A5AD; --line:#28424D;
   --primary:#2A7189; --primary-hover:#33829D; --on-primary:#F4FAFC;
   --good:#4DB792; --best:#6DB3F0; --warn:#E2A945; --bad:#EA647D; --focus:#6DB9E6;
   --shadow:0 1px 2px rgba(0,0,0,.35), 0 12px 32px rgba(0,0,0,.4);
@@ -167,9 +167,15 @@ fieldset.seg{margin:0;min-width:0}
 .stats dd.bad{color:var(--bad)} .stats dd.warn{color:var(--warn)}
 .foot{font-size:.82rem;color:var(--muted);margin:8px 0 0}
 #log{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;font-size:.93rem;display:grid;gap:2px}
-#log li{display:grid;grid-template-columns:5.6rem 2.6rem 1fr auto;gap:6px;align-items:baseline;padding:2px 0}
-#log li.sep{display:block;color:var(--muted);font-size:.82rem;padding-top:8px}
-#log .who{color:var(--muted)}
+#log li{display:grid;grid-template-columns:5.2rem 2.6rem 1fr auto;gap:6px;align-items:baseline;padding:3px 8px 3px 6px;border-left:4px solid transparent;border-radius:6px}
+#log li.sep{display:block;color:var(--muted);font-size:.82rem;padding:8px 0 2px;border:0}
+/* your moves and Bert's apart: a checker in each side's colour, Bert's rows tinted red with a red edge */
+#log .who{display:flex;align-items:center;gap:6px;font-weight:700}
+#log li.me,#log li.bert{--chip-bg:#F4EFE4;--chip-line:#33444B}
+#log li.bert{--chip-bg:#A2263B;--chip-line:#5E1120;background:var(--bert-row);border-left-color:#A2263B}
+#log li.me .who::before,#log li.bert .who::before{content:"";width:11px;height:11px;border-radius:50%;flex:none;background:var(--chip-bg);border:1.5px solid var(--chip-line);align-self:center}
+#log li.bert .who{color:var(--bert-ink)}
+#log li.me{border-left-color:var(--line)}
 #log .dice{font-family:var(--font-display);font-variant-numeric:tabular-nums}
 #log .what{font-family:var(--font-display);font-variant-numeric:tabular-nums}
 #log .mk{font-family:var(--font-display);font-weight:700}
