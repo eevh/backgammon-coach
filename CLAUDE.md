@@ -293,8 +293,9 @@ Play and controls
   matter; when one order hits the computer on the way and the other doesn't, the player plays one die at a time.
 - A large gold Roll button sits in the middle of the board's right half (where your dice land) whenever you can
   roll, besides the Roll button below the board. Gold, the board's highlight colour, so it stands out on the board.
-  Its two little dice take turns, every 0.5 s, to hop, tip a quarter turn in the air onto a new side and land with a
-  small squash (`rollDice` in ui.js); the button pops in when it appears and gives a springy press. All of it is off
+  Its two little dice are still until the pointer is on the button; then they take turns, every 0.5 s, to hop, tip a
+  quarter turn in the air onto a new side and land with a small squash, keeping the turn they landed with (`rollDice`
+  in ui.js). The button pops in when it appears and gives a springy press. All of it is off
   when the system asks for reduced motion. The rules and the question that offers them share
   the same gold accent.
 - A single click on a checker moves it by the higher die if legal, otherwise the other die. A right-click (mouse
