@@ -1923,7 +1923,7 @@ async function showRules() {
   try { return await p; } finally { rulesNav = null; }
 }
 async function askRules() {
-  const v = await dialog({ title: 'Want to learn the rules?', html: `<p>New to backgammon? I can explain the rules step by step, with pictures. It takes about five minutes.</p>
+  const v = await dialog({ cls: 'rulesAsk', title: 'Want to learn the rules?', html: `<p>New to backgammon? I can explain the rules step by step, with pictures. It takes about five minutes.</p>
     <p>You can also find them later under <b>Help</b> (the <b>?</b> button).</p>`,
     buttons: [{ label: 'No, thanks', value: 'no', esc: true }, { label: 'Explain the rules', value: 'yes', primary: true }] });
   if (v === 'yes') await showRules();

@@ -293,6 +293,9 @@ Play and controls
   matter; when one order hits the computer on the way and the other doesn't, the player plays one die at a time.
 - A large gold Roll button sits in the middle of the board's right half (where your dice land) whenever you can
   roll, besides the Roll button below the board. Gold, the board's highlight colour, so it stands out on the board.
+  It has two little dice that hop every few seconds and tumble on hover, pops in when it appears and gives a springy
+  press; all of it is off when the system asks for reduced motion. The rules and the question that offers them share
+  the same gold accent.
 - A single click on a checker moves it by the higher die if legal, otherwise the other die. A right-click (mouse
   only; the board has no browser context menu) moves it by the lower die if legal, otherwise the other die.
   Dragging also works.
