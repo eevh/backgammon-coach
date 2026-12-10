@@ -634,12 +634,13 @@ function startHumanMove(dice) {
     maxUsed: list.maxUsed, finals: new Set(list.map(c => c.key)), cands: list, played: [], hist: [], memo: new Map() };
   S.sel = null; S.dests = null; $('hintSec').hidden = true;
   render(); updateUI(); saveGame(dice);
-  if (list.maxUsed === 0) {
-    status(`You rolled <b>${diceText(dice)}</b> but no checker can move.`, 1600);
+  if (list.maxUsed === 0) {   // no legal move: say why below the board and wait for End turn
     S.busy = true; updateUI();
     setLogText(lastHumanLi, 'cannot move'); coachReset();
-    const ep = EPOCH;
-    setTimeout(() => { if (ep !== EPOCH) return; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn(); }, 1600);
+    (async () => {
+      await dialog({ inline: true, title: 'You can’t move', html: `<p>${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'End turn', value: 'end', primary: true }] });
+      S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
+    })();
     return;
   }
   if (list.length === 1 && ST.autoForced) {
@@ -653,6 +654,17 @@ function startHumanMove(dice) {
     return;
   }
   if (g.P[25] > 0) selectSrc(25, true);
+}
+/* why the player can't move: entering from the bar, or every checker landing on points the computer holds */
+function noMoveReason(P, dice) {
+  const ds = dice[0] === dice[1] ? [dice[0]] : dice.slice().sort((a, b) => b - a), roll = `<b>${diceText(dice)}</b>`;
+  if (P[25] > 0) {
+    const pts = ds.map(d => `your ${25 - d}-point (for the ${d})`);   // where a checker from the bar enters with d
+    return `You rolled ${roll}. You have ${P[25] > 1 ? 'checkers' : 'a checker'} on the bar, and ${P[25] > 1 ? 'they' : 'it'} must come back in before anything else can move. ` +
+      `But the computer holds ${ds.length > 1 ? 'both entry points' : 'the entry point'}: ${pts.join(' and ')}. A point with two or more of its checkers is closed to you.`;
+  }
+  return `You rolled ${roll}. Every one of your checkers would land on a point the computer holds with two or more checkers, so ` +
+    `${ds.length > 1 ? `neither the ${ds[0]} nor the ${ds[1]}` : `no ${ds[0]}`} can be played. Your turn passes to the computer.`;
 }
 function removeOne(arr, v) { const i = arr.indexOf(v); const a = arr.slice(); a.splice(i, 1); return a; }
 function canReach(Q, rem, need) {

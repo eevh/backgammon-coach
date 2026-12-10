@@ -327,6 +327,45 @@ def level_check():
     return not errors
 
 
+def no_move_check(name, opts):
+    """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for End turn."""
+    errors = []
+    cases = [  # your position (index: count), the computer's (its own numbering), dice, words the explanation must contain
+        ({25: 1, 6: 5, 8: 3, 13: 4, 24: 2}, {6: 4, 3: 2, 12: 5, 8: 4}, [6, 3], ['on the bar', '19-point', '22-point']),
+        ({10: 13, 9: 2}, {17: 3, 18: 3, 24: 5, 23: 4}, [2, 2], ['no 2 can be played']),   # 10 -> 8 and 9 -> 7: both held
+    ]
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }"); page.reload(); page.wait_for_timeout(300)
+        for me, cpu, dice, words in cases:
+            page.evaluate("""([me, cpu, dice]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+                for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
+                let a = 0, b = 0; for (let i = 0; i < 26; i++) { a += P[i]; b += P[26 + i]; } P[0] += 15 - a; P[26] += 15 - b;
+                S.g.P = P; S.g.opening = null; S.g.dice = { side: 0, vals: dice, used: dice.map(() => false) }; B.startHumanMove(dice); }""", [me, cpu, dice])
+            try: page.wait_for_selector('#dock .dialog.inline', state='visible', timeout=3000)
+            except Exception: errors.append(f'{dice}: no explanation below the board'); continue
+            text = page.inner_text('#dock .dialog.inline')
+            for w in words:
+                if w not in text: errors.append(f'{dice}: {w!r} missing from {text!r}')
+            btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline .acts button')].map(b => b.textContent)")
+            if btns != ['End turn']: errors.append(f'{dice}: buttons {btns}')
+            page.wait_for_timeout(1800)   # it waits for the player, it doesn't move on by itself
+            if page.evaluate('window.__bg.S.g.phase') != 'move': errors.append(f'{dice}: the turn ended without End turn')
+            page.click('#dock .dialog.inline .acts button')
+            page.wait_for_timeout(200)
+            if page.is_visible('#dock .dialog.inline'): errors.append(f'{dice}: explanation still open after End turn')
+            ph = page.evaluate('window.__bg.S.g.phase')
+            if ph == 'move': errors.append(f"{dice}: still the player's turn after End turn")
+            page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(500)
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: no legal move: explained below the board, End turn")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 def onboarding_check(name, opts):
     """A first visit shows the tour (forwards, backwards, closable), then asks about the rules, which step through
     with a board picture; a returning player sees neither, and Help brings both back."""
@@ -416,5 +455,6 @@ if __name__ == '__main__':
     names = [a.only] if a.only else list(VIEWPORTS)
     results = [combined_move_check(), resign_offer_check(), level_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
+    results += [no_move_check(n, VIEWPORTS[n]) for n in names]
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

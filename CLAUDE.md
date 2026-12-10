@@ -274,6 +274,8 @@ Coach and ratings
   reliable there.)
 - Missed double: flagged once per game unless the cube changes.
 - Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
+- When the player can't move, the panel below the board says why (the bar's entry points are held, or every
+  landing point is held, naming the dice) and waits for an "End turn" button; the turn doesn't pass by itself.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
 - Statistics summary only at the end of the match, not after each game.
 
