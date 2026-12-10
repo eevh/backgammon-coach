@@ -313,7 +313,7 @@ def level_check():
         page = browser.new_page(**VIEWPORTS['desktop'])
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(PAGE)
-        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }"); page.reload(); page.wait_for_timeout(300)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"unlocked\":3}'); }"); page.reload(); page.wait_for_timeout(300)
         names = page.evaluate("[...document.querySelectorAll('.seg label span')].map(s => s.textContent)")
         if names != ['Beginner', 'Intermediate', 'Advanced', 'Expert']: errors.append(f'level names {names}')
         for lvl, exp in want.items():
@@ -328,27 +328,31 @@ def level_check():
 
 
 def level_offer_check():
-    """Three games in a row won at a level: the app offers the next level up; three lost: the next level down.
-    No resets the count; nothing is offered above Expert or below Beginner; the count survives a reload."""
+    """Levels unlock one by one: a new player has Beginner only; 5 matches won at a level open the next, with an offer
+    to move up. Three matches in a row won offer the next level up (if open), three lost the next level down; Stay resets
+    the count. Games inside a match don't count. Locked levels can't be chosen. The counts survive a reload."""
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(**VIEWPORTS['desktop'])
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(PAGE)
-        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"matchLength\":25}'); }")
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); }")
         page.reload(); page.wait_for_timeout(300)
+        page.evaluate("() => { const s = window.__bg.ST; s.speed = 'off'; s.matchLength = 1; localStorage.setItem('bgcoach.settings', JSON.stringify(s)); }")
+        page.click('#btnNew'); page.wait_for_timeout(150)
+        if page.evaluate("document.getElementById('dialog').offsetParent !== null"): page.click('#dialog .acts .btn.primary'); page.wait_for_timeout(200)
 
         def title():
             return page.evaluate("(() => { const d = document.getElementById('dialog'); return d.offsetParent ? d.querySelector('h2').textContent : ''; })()")
 
-        def game(winner, answer=None):
-            """End a game for `winner` (0 you, 1 the computer), press Next game, then return the level offer's title
-            (or '') and answer it with the button whose text starts with `answer`."""
+        def match(winner, answer=None):
+            """End a 1-point match for `winner` (0 you, 1 the computer), press Play another match, then return the level
+            offer's title (or '') and answer it with the button whose text starts with `answer`."""
             page.evaluate(f"() => {{ window.__bg.endGame({winner}, 1, 'single'); }}")   # don't wait: it settles only after the dialogs
             page.wait_for_timeout(150)
             t = title()
-            if 'won the game' not in t: errors.append(f'expected the end-of-game dialog, got {t!r}'); return ''
+            if 'won the match' not in t: errors.append(f'expected the end-of-match dialog, got {t!r}'); return ''
             page.click('#dialog .acts .btn.primary'); page.wait_for_timeout(150)
             offer = title()
             if offer and answer:
@@ -356,31 +360,54 @@ def level_offer_check():
             return offer
 
         level = lambda: page.evaluate('window.__bg.ST.level')
-        checked = lambda: page.evaluate("document.querySelector('input[name=lvl]:checked').value")
-        # Intermediate: two wins, a reload (the count is saved), a third win -> offer to move up; yes
+        locked = lambda: page.evaluate("[...document.querySelectorAll('input[name=lvl]')].filter(r => r.disabled).map(r => r.value)")
+        def click_level(v):
+            bx = page.locator(f'label:has(input[value={v}])').bounding_box()
+            page.mouse.click(bx['x'] + bx['width'] / 2, bx['y'] + bx['height'] / 2); page.wait_for_timeout(150)
+        # a new player: Beginner only; a locked level says why and isn't chosen
+        if level() != 'easy' or locked() != ['medium', 'hard', 'perfect']: errors.append(f'new player: {level()}, locked {locked()}')
+        click_level('medium')
+        if level() != 'easy' or 'Win 5 matches at Beginner' not in page.inner_text('#toast'): errors.append(f'clicking a locked level: {level()}, toast {page.inner_text("#toast")!r}')
+        # a game won inside a longer match doesn't count: only the end of a match does
+        page.evaluate("() => { window.__bg.S.match.length = 3; }")
+        page.evaluate("() => { window.__bg.endGame(0, 1, 'single'); }"); page.wait_for_timeout(150)
+        page.click('#dialog .acts .btn.primary'); page.wait_for_timeout(200)
+        if page.evaluate("window.__bg.ST.wins.easy || 0") != 0: errors.append('a game inside a match counted as a match')
+        page.evaluate("() => { window.__bg.S.match.length = 1; }")
+        # Beginner: 3 wins offer nothing (Intermediate still locked); 5 unlock it (a reload in between); Stay
+        for i in range(4):
+            if match(0): errors.append(f'offer after {i + 1} match win(s) at Beginner: {title()!r}')
+            if i == 1: page.reload(); page.wait_for_timeout(300)
+        offer = match(0, 'Stay')
+        if offer != 'Intermediate unlocked': errors.append(f'after 5 match wins at Beginner: {offer!r}')
+        if level() != 'easy' or locked() != ['hard', 'perfect']: errors.append(f'after unlocking, staying: {level()}, locked {locked()}')
+        # Stay restarted the count: three more wins in a row offer the move up
         for i in range(2):
-            if game(0): errors.append(f'offer after {i + 1} win(s)')
-        page.reload(); page.wait_for_timeout(300)
-        offer = game(0, 'Move up')
-        if offer != 'Move up to Advanced?': errors.append(f'after 3 wins at Intermediate: {offer!r}')
-        if level() != 'hard' or checked() != 'hard': errors.append(f'level after moving up: {level()} / {checked()}')
-        # Advanced: a win, then three losses -> offer to move down; no keeps the level and starts counting again
-        game(0)
+            if match(0): errors.append(f'offer {i + 1} match(es) after Stay')
+        offer = match(0, 'Move up')
+        if offer != 'Move up to Intermediate?': errors.append(f'after 3 match wins at Beginner: {offer!r}')
+        if level() != 'medium': errors.append(f'level after moving up: {level()}')
+        # Intermediate: three losses offer the move down; Stay keeps the level and starts counting again
         for i in range(2):
-            if game(1): errors.append(f'offer after {i + 1} loss(es)')
-        offer = game(1, 'Stay')
-        if offer != 'Move down to Intermediate?': errors.append(f'after 3 losses at Advanced: {offer!r}')
-        if level() != 'hard': errors.append(f'level changed after Stay: {level()}')
-        if game(1): errors.append('offer right after Stay: the count should start again')
-        # changing the level by hand also starts the count again
-        page.click('input[name=lvl][value=perfect]', force=True); page.wait_for_timeout(100)
+            if match(1): errors.append(f'offer after {i + 1} match loss(es)')
+        offer = match(1, 'Stay')
+        if offer != 'Move down to Beginner?': errors.append(f'after 3 match losses at Intermediate: {offer!r}')
+        if level() != 'medium': errors.append(f'level changed after Stay: {level()}')
+        if match(1): errors.append('offer right after Stay: the count should start again')
+        # Intermediate: 3 wins offer nothing (Advanced locked), 5 unlock Advanced; move up
+        for i in range(4):
+            if match(0): errors.append(f'offer after {i + 1} match win(s) at Intermediate: {title()!r}')
+        offer = match(0, 'Move up')
+        if offer != 'Advanced unlocked' or level() != 'hard': errors.append(f'after 5 match wins at Intermediate: {offer!r}, level {level()}')
+        if locked() != ['perfect']: errors.append(f'locked after unlocking Advanced: {locked()}')
+        click_level('perfect')
+        if level() != 'hard': errors.append('chose the locked Expert level')
+        click_level('easy')   # a lower level stays open
+        if level() != 'easy': errors.append(f'could not go back to Beginner: {level()}')
         for i in range(3):
-            if game(0): errors.append(f'Expert, win {i + 1}: offered {title()!r}, but there is no level above Expert')
-        page.click('input[name=lvl][value=easy]', force=True); page.wait_for_timeout(100)
-        for i in range(3):
-            if game(1): errors.append(f'Beginner, loss {i + 1}: offered {title()!r}, but there is no level below Beginner')
+            if match(1): errors.append(f'Beginner, loss {i + 1}: offered {title()!r}, but there is no level below Beginner')
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  desktop: three games in a row won or lost offer a level up or down")
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: levels unlock after 5 match wins; 3 matches in a row offer a level up or down")
     for e in errors: print('      error:', e)
     return not errors
 
@@ -432,6 +459,7 @@ def no_move_check(name, opts):
             errors.append('board Roll button still shown while moving')
         page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(300)
         for k, (me, cpu, dice, words) in enumerate(cases):
+            board0 = page.evaluate("(() => { const r = document.getElementById('board').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()")
             page.evaluate("""([me, cpu, dice]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
                 for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
                 let a = 0, b = 0; for (let i = 0; i < 26; i++) { a += P[i]; b += P[26 + i]; } P[0] += 15 - a; P[26] += 15 - b;
@@ -439,6 +467,10 @@ def no_move_check(name, opts):
             try: page.wait_for_selector('#dock .dialog.inline', state='visible', timeout=3000)
             except Exception: errors.append(f'{dice}: no explanation below the board'); continue
             text = page.inner_text('#dock .dialog.inline')
+            # the board keeps its size, and the short panel shows all its text without scrolling
+            if page.evaluate("(() => { const r = document.getElementById('board').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()") != board0: errors.append(f'{dice}: the board changed size for the panel')
+            if page.evaluate("(() => { const d = document.querySelector('#dock .dialog.inline'); return d.scrollHeight > d.clientHeight + 1; })()"):
+                errors.append(f'{dice}: the panel text does not fit (it scrolls)')
             for w in words:
                 if w not in text: errors.append(f'{dice}: {w!r} missing from {text!r}')
             btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline .acts button')].map(b => b.textContent)")

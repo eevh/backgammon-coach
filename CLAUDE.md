@@ -262,10 +262,15 @@ Coach and ratings
   Expert only. Error rates are not scaled.
 - The level control is labelled "Level" (Beginner, Intermediate, Advanced, Expert): it sets the computer's strength and the
   coach's strictness together.
-- Three games in a row won at a level (counted across matches and reloads, in `ST.streak` in `bgcoach.settings`) make
-  the app ask, before the next game, whether to move up a level; three lost in a row, whether to move down. Never above
-  Expert or below Beginner. "Stay" resets the count, so the question comes back after three more; changing the level
-  by hand also resets it.
+- Levels are unlocked one by one (since 10 December 2026): a new player has Beginner only; winning 5 matches at the
+  highest open level opens the next (`ST.unlocked`, `ST.wins` per level in `bgcoach.settings`). Locked levels show a
+  padlock, can't be chosen, and say on click or hover how many wins are still needed; lower levels stay open. Settings
+  saved before the locks keep every level up to the one in use. The first-visit tour names the locked levels.
+  Unlocking a level asks whether to move up to it.
+- Three matches in a row won at a level (counted across reloads, `ST.mstreak`) make the app ask, before the next
+  match, whether to move up a level (only to an unlocked one); three lost in a row, whether to move down. Games inside
+  a match don't count. Never above Expert or below Beginner. "Stay" resets the count, so the question comes back
+  after three more; changing the level by hand also resets it.
 - Badge on the board's bar for the last move: Best blue with a star (the coach's "Best move" uses the same blue) (one subtle pop, no pulsing), Good green,
   Inaccuracy amber, Blunder red. Hover or tap shows the played and stronger move.
   The badge ignores the pointer during the human's move (it must not block bar checkers).
@@ -280,7 +285,8 @@ Coach and ratings
   reliable there.)
 - Missed double: flagged once per game unless the cube changes.
 - Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
-- When the player can't move, the panel below the board says why (the bar's entry points are held, or every
+- When the player can't move, a short panel below the board (as tall as its text; the board keeps its size, unlike
+  practice panels; `brief` in `dialog`) says why (the bar's entry points are held, or every
   landing point is held, naming the dice) and waits for a "Skip turn" button (there and on the board, just
   below the dice so they stay readable); the turn doesn't pass by itself.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
