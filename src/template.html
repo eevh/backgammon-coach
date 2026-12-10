@@ -16,27 +16,28 @@ build/backgammon.html. Each include marker is replaced by that file from src/; t
   <header class="top">
     <div class="brand">
       <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="17" cy="22" r="13" fill="#F4EFE4" stroke="#33444B" stroke-width="1.8"/><circle cx="17" cy="22" r="8" fill="none" stroke="#33444B" stroke-opacity=".25" stroke-width="1.4"/><circle cx="29" cy="22" r="13" fill="#A2263B" stroke="#5E1120" stroke-width="1.8"/><circle cx="29" cy="22" r="8" fill="none" stroke="#FFD9DF" stroke-opacity=".3" stroke-width="1.4"/></svg>
-      <div><h1>Backgammon Coach</h1><p>Play Bert. Learn from every blunder.</p></div>
+      <div><h1>Backgammon Coach</h1><p>Play the computer. Learn from every blunder.</p></div>
     </div>
     <div class="score" aria-live="polite">
       <div class="side"><span class="chip h" aria-hidden="true"></span><span class="who">You</span><span class="pts" id="scH">0</span></div>
       <div class="len"><span>First to <strong id="mLen">5</strong></span><span class="tag" id="crTag" hidden>Crawford game</span></div>
-      <div class="side"><span class="pts" id="scC">0</span><span class="who">Bert</span><span class="chip c" aria-hidden="true"></span></div>
+      <div class="side"><span class="pts" id="scC">0</span><span class="who">Computer</span><span class="chip c" aria-hidden="true"></span></div>
     </div>
     <div class="tools">
       <div class="segwrap">
-        <span class="lbl" id="lvlLbl">Bert</span>
+        <span class="lbl" id="lvlLbl">Level</span>
         <fieldset class="seg" aria-labelledby="lvlLbl">
-          <legend>Bert’s strength</legend>
-          <label title="Makes frequent mistakes"><input type="radio" name="lvl" value="easy"><span>Easy</span></label>
-          <label title="Makes occasional mistakes"><input type="radio" name="lvl" value="medium"><span>Medium</span></label>
-          <label title="Always plays the engine’s top-rated move"><input type="radio" name="lvl" value="hard"><span>Hard</span></label>
-          <label title="Strongest setting: checks every reply to its best candidates before moving, and plays bear-offs exactly"><input type="radio" name="lvl" value="perfect"><span>Perfect</span></label>
+          <legend>Your level</legend>
+          <label title="The computer makes frequent mistakes. The coach stops you only for big blunders."><input type="radio" name="lvl" value="easy"><span>Beginner</span></label>
+          <label title="The computer makes occasional mistakes. The coach lets small errors pass."><input type="radio" name="lvl" value="medium"><span>Intermediate</span></label>
+          <label title="The computer always plays the engine’s top-rated move. The coach is fairly strict."><input type="radio" name="lvl" value="hard"><span>Advanced</span></label>
+          <label title="The computer checks every reply to its best candidates and plays bear-offs exactly. The coach is strict."><input type="radio" name="lvl" value="perfect"><span>Expert</span></label>
         </fieldset>
       </div>
       <button class="btn" id="btnNew">New match</button>
       <button class="btn" id="btnPractice">Practice</button>
       <button class="btn" id="btnResign">Resign</button>
+      <button class="iconbtn helpbtn" id="btnHelp" aria-label="Help: tour and rules" title="Help: tour and rules">?</button>
       <button class="iconbtn" id="btnSet" aria-label="Settings" title="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
       <button class="iconbtn fsbtn" id="btnFull" aria-label="Full screen" title="Full screen (F)"></button>
     </div>
@@ -51,7 +52,7 @@ build/backgammon.html. Each include marker is replaced by that file from src/; t
         <div class="boardModal" id="boardModal" hidden></div>
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
       </div>
-      <div class="railTop" id="railTop" hidden><button class="iconbtn fsbtn" id="btnFull2" aria-label="Full screen" title="Full screen"></button><span class="rs"><span class="chip h" aria-hidden="true"></span>You <b id="rsH">0</b> – <b id="rsC">0</b> Bert<span class="chip c" aria-hidden="true"></span></span><span class="rl">First to <b id="rsL">5</b><span id="rsCr" hidden>, Crawford game</span></span></div>
+      <div class="railTop" id="railTop" hidden><button class="iconbtn fsbtn" id="btnFull2" aria-label="Full screen" title="Full screen"></button><span class="rs"><span class="chip h" aria-hidden="true"></span>You <b id="rsH">0</b> – <b id="rsC">0</b> Computer<span class="chip c" aria-hidden="true"></span></span><span class="rl">First to <b id="rsL">5</b><span id="rsCr" hidden>, Crawford game</span></span></div>
       <div class="dock" id="dock">
       <div class="banner" id="banner" hidden></div>
       <div class="controls" id="controls">

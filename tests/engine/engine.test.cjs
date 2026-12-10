@@ -194,7 +194,7 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
 
 // ---------- 9: bearing off against contact the coach looks two rolls ahead ----------
 {
-  // gnubg bearoff_contact_s101 #9, 3-2: 5/off leaves a blot that Bert's three checkers on the 1- and 3-points hit
+  // gnubg bearoff_contact_s101 #9, 3-2: 5/off leaves a blot that the computer's three checkers on the 1- and 3-points hit
   // (rollouts: 0.40 worse than 6/3 5/3); one roll ahead the coach called 5/off best
   const P = Int8Array.from([11, 0, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 2, 1, 3,
     0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]);

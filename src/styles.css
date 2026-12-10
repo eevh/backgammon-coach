@@ -169,7 +169,7 @@ fieldset.seg{margin:0;min-width:0}
 #log{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;font-size:.93rem;display:grid;gap:2px}
 #log li{display:grid;grid-template-columns:5.2rem 2.6rem 1fr auto;gap:6px;align-items:baseline;padding:3px 8px 3px 6px;border-left:4px solid transparent;border-radius:6px}
 #log li.sep{display:block;color:var(--muted);font-size:.82rem;padding:8px 0 2px;border:0}
-/* your moves and Bert's apart: a checker in each side's colour, Bert's rows tinted red with a red edge */
+/* your moves and the computer's apart: a checker in each side's colour, the computer's rows tinted red with a red edge */
 #log .who{display:flex;align-items:center;gap:6px;font-weight:700}
 #log li.me,#log li.bert{--chip-bg:#F4EFE4;--chip-line:#33444B}
 #log li.bert{--chip-bg:#A2263B;--chip-line:#5E1120;background:var(--bert-row);border-left-color:#A2263B}
@@ -216,7 +216,8 @@ fieldset.seg{margin:0;min-width:0}
 .drawer .tools{display:flex;flex-wrap:wrap;gap:6px}
 .drawer .segwrap{width:100%}
 .drawer .seg{width:100%;display:flex}
-.drawer .seg label{flex:1;text-align:center}
+.drawer .seg label{flex:1 1 auto;text-align:center;min-width:0}
+.drawer .seg span{padding-left:.2rem;padding-right:.2rem;font-size:min(.88rem,3.6vw)}
 .drawer .tools .btn{flex:1 1 auto}
 .drawer .coach{overflow:visible;box-shadow:none}
 @media (prefers-reduced-motion: reduce){.drawer{transition:none}}
@@ -381,4 +382,39 @@ fieldset.seg{margin:0;min-width:0}
   .brand,.score .who{display:none}
   .seg span{padding:.12rem .38rem;font-size:.78rem}
   .tools .btn,#btnNew,#btnPractice,#btnResign{padding:.2rem .45rem;font-size:.8rem}
+}
+/* Help button, tour of the screen, rules */
+.helpbtn{font-family:var(--font-display);font-size:1.3rem;font-weight:700;line-height:1}
+.tour{position:fixed;inset:0;z-index:80}
+.tour[hidden]{display:none}
+.tour .hole{position:fixed;border-radius:12px;box-shadow:0 0 0 200vmax rgba(7,16,21,.62);outline:3px solid #F2B33D;outline-offset:1px;pointer-events:none;transition:left .25s,top .25s,width .25s,height .25s}
+.tour .hole .rating{left:50%;top:50%;cursor:default;font-size:clamp(11px,1.3vw,15px)}
+.tour.nohole .hole > *{display:none}
+.tour.nohole .hole{left:50%;top:50%;width:0;height:0;outline:none}
+.tour .card{position:fixed;width:min(380px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;background:var(--surface);color:var(--ink);border-radius:16px;border-top:6px solid var(--primary);padding:14px 18px 12px;box-shadow:0 10px 40px rgba(0,0,0,.45);transition:opacity .15s}
+.tour.moving .card{opacity:0}
+.tour .card h2{font-family:var(--font-display);font-size:1.3rem;letter-spacing:-.02em;line-height:1.15;margin:2px 44px 6px 0}
+.tour .card p{margin:.45em 0;line-height:1.45}
+.tour .x{position:absolute;top:8px;right:8px;width:36px;height:36px;min-height:0}
+.tour .nav{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+.tour .dots{display:flex;gap:5px;flex:1 1 auto}
+.tour .dots i{width:7px;height:7px;border-radius:50%;background:var(--line)}
+.tour .dots i.on{background:var(--primary)}
+.tour .cnt{color:var(--muted);font-size:.9rem;display:none}
+.tour .btn:disabled,.dialog .btn:disabled{opacity:.45;cursor:default}
+@media (max-width:420px){.tour .dots{display:none}.tour .cnt{display:inline;flex:1 1 auto}}
+@media (prefers-reduced-motion: reduce){.tour .hole,.tour .card{transition:none}}
+.t-best{color:var(--best)} .t-good{color:var(--good)} .t-warn{color:var(--warn)} .t-bad{color:var(--bad)}
+.dialog.rules{max-width:660px;border-top-color:#E0A126}
+.rules .acts .btn.primary{background:#F2B33D;border-color:#D99A1E;color:#2A1C14}
+.rules .acts .btn.primary:hover{background:#E5A52C}
+.rules .mini{display:block;width:100%;height:auto;max-height:42vh;margin:4px auto 6px;border-radius:12px}
+.rules .rprog{color:#9A6208;font-weight:700;font-size:.9rem;margin:.2em 0}
+:root[data-theme="dark"] .rules .rprog{color:#E2A945}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .rules .rprog{color:#E2A945}}
+.rules .acts .btn:first-child{margin-right:auto}
+@media (orientation:landscape) and (max-height:520px){
+  .dialog.rules{max-width:min(900px,100%)}
+  .rules .rstep{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}
+  .rules .mini{max-height:calc(100dvh - 190px);margin:0}
 }
