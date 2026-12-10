@@ -41,6 +41,8 @@ The built page makes no network requests at all (the fonts are embedded since 3 
 goes to Google; this matters for GDPR when hosting it). Don't add CDN links, web fonts or analytics that load from
 elsewhere; the build checks and the play-through fail on any external reference or request. Characters outside the
 Latin subset (such as ★ ✓ ≈) fall back to system fonts, as they did with Google Fonts.
+The favicon (the brand's two checkers, white and red, overlapping diagonally) is an SVG `data:` URL in the
+`<link rel="icon">` in `src/template.html`; the build check allows that one `<link>` and no other.
 
 Keep the `<script id="bgEngineSrc">` element in `src/template.html`: the background worker is built from
 its text (see below). The split on 3 December 2026 was checked byte-identical to the original single file.
