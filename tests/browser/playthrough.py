@@ -133,8 +133,8 @@ def run(name, opts, steps, level, seed):
                 dbl = page.locator('#btnDouble')
                 if dbl.is_visible() and dbl.is_enabled() and rng.random() < 0.1:
                     dbl.click()
-                else:
-                    page.click('#btnRoll')
+                else:   # half the rolls with the large Roll button on the board
+                    page.click('#bRoll' if rng.random() < 0.5 and page.is_visible('#bRoll') else '#btnRoll')
                 page.wait_for_timeout(40); continue
             if s['ph'] == 'move':
                 srcs = page.evaluate("""(() => { const B = window.__bg, P = B.S.g.P, o = [];
@@ -327,8 +327,67 @@ def level_check():
     return not errors
 
 
+def level_offer_check():
+    """Three games in a row won at a level: the app offers the next level up; three lost: the next level down.
+    No resets the count; nothing is offered above Expert or below Beginner; the count survives a reload."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**VIEWPORTS['desktop'])
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"matchLength\":25}'); }")
+        page.reload(); page.wait_for_timeout(300)
+
+        def title():
+            return page.evaluate("(() => { const d = document.getElementById('dialog'); return d.offsetParent ? d.querySelector('h2').textContent : ''; })()")
+
+        def game(winner, answer=None):
+            """End a game for `winner` (0 you, 1 the computer), press Next game, then return the level offer's title
+            (or '') and answer it with the button whose text starts with `answer`."""
+            page.evaluate(f"() => {{ window.__bg.endGame({winner}, 1, 'single'); }}")   # don't wait: it settles only after the dialogs
+            page.wait_for_timeout(150)
+            t = title()
+            if 'won the game' not in t: errors.append(f'expected the end-of-game dialog, got {t!r}'); return ''
+            page.click('#dialog .acts .btn.primary'); page.wait_for_timeout(150)
+            offer = title()
+            if offer and answer:
+                page.locator('#dialog .acts button', has_text=answer).click(); page.wait_for_timeout(150)
+            return offer
+
+        level = lambda: page.evaluate('window.__bg.ST.level')
+        checked = lambda: page.evaluate("document.querySelector('input[name=lvl]:checked').value")
+        # Intermediate: two wins, a reload (the count is saved), a third win -> offer to move up; yes
+        for i in range(2):
+            if game(0): errors.append(f'offer after {i + 1} win(s)')
+        page.reload(); page.wait_for_timeout(300)
+        offer = game(0, 'Move up')
+        if offer != 'Move up to Advanced?': errors.append(f'after 3 wins at Intermediate: {offer!r}')
+        if level() != 'hard' or checked() != 'hard': errors.append(f'level after moving up: {level()} / {checked()}')
+        # Advanced: a win, then three losses -> offer to move down; no keeps the level and starts counting again
+        game(0)
+        for i in range(2):
+            if game(1): errors.append(f'offer after {i + 1} loss(es)')
+        offer = game(1, 'Stay')
+        if offer != 'Move down to Intermediate?': errors.append(f'after 3 losses at Advanced: {offer!r}')
+        if level() != 'hard': errors.append(f'level changed after Stay: {level()}')
+        if game(1): errors.append('offer right after Stay: the count should start again')
+        # changing the level by hand also starts the count again
+        page.click('input[name=lvl][value=perfect]', force=True); page.wait_for_timeout(100)
+        for i in range(3):
+            if game(0): errors.append(f'Expert, win {i + 1}: offered {title()!r}, but there is no level above Expert')
+        page.click('input[name=lvl][value=easy]', force=True); page.wait_for_timeout(100)
+        for i in range(3):
+            if game(1): errors.append(f'Beginner, loss {i + 1}: offered {title()!r}, but there is no level below Beginner')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: three games in a row won or lost offer a level up or down")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 def no_move_check(name, opts):
-    """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for End turn."""
+    """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for Skip turn,
+    which is also on the board over the dice. Before that: the large Roll button on the board, centred on its right half."""
     errors = []
     cases = [  # your position (index: count), the computer's (its own numbering), dice, words the explanation must contain
         ({25: 1, 6: 5, 8: 3, 13: 4, 24: 2}, {6: 4, 3: 2, 12: 5, 8: 4}, [6, 3], ['on the bar', '19-point', '22-point']),
@@ -340,7 +399,21 @@ def no_move_check(name, opts):
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(PAGE)
         page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }"); page.reload(); page.wait_for_timeout(300)
-        for me, cpu, dice, words in cases:
+        # the board's Roll: visible before the opening roll, in the middle of the right half (x 512-884 of 1000), and it rolls
+        geo = page.evaluate("""() => { const b = document.getElementById('board').getBoundingClientRect(), e = document.getElementById('bRoll'), r = e.getBoundingClientRect();
+            return { vis: !e.hidden && r.width > 0, text: e.textContent, x: ((r.left + r.right) / 2 - b.left) / b.width * 1000, y: ((r.top + r.bottom) / 2 - b.top) / b.height * 690,
+                     l: (r.left - b.left) / b.width * 1000, r: (r.right - b.left) / b.width * 1000, h: r.height }; }""")
+        if not geo['vis'] or geo['text'] != 'Roll': errors.append(f'board Roll button: {geo}')
+        elif not (690 < geo['x'] < 706 and 335 < geo['y'] < 355 and geo['l'] > 574 and geo['r'] < 822 and geo['h'] >= 40):
+            errors.append(f'board Roll button not centred on the right half or too small: {geo}')
+        page.click('#bRoll')
+        try: page.wait_for_function("() => window.__bg.S.g.phase !== 'opening'", timeout=8000)
+        except Exception: errors.append('the board Roll button did not roll')
+        page.wait_for_function("() => !window.__bg.S.busy || document.getElementById('dialog').offsetParent", timeout=30000)
+        if page.evaluate("window.__bg.S.g.phase === 'move'") and page.is_visible('#bRoll'):
+            errors.append('board Roll button still shown while moving')
+        page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(300)
+        for k, (me, cpu, dice, words) in enumerate(cases):
             page.evaluate("""([me, cpu, dice]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
                 for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
                 let a = 0, b = 0; for (let i = 0; i < 26; i++) { a += P[i]; b += P[26 + i]; } P[0] += 15 - a; P[26] += 15 - b;
@@ -351,17 +424,24 @@ def no_move_check(name, opts):
             for w in words:
                 if w not in text: errors.append(f'{dice}: {w!r} missing from {text!r}')
             btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline .acts button')].map(b => b.textContent)")
-            if btns != ['End turn']: errors.append(f'{dice}: buttons {btns}')
+            if btns != ['Skip turn']: errors.append(f'{dice}: buttons {btns}')
+            # Skip turn on the board too, over the dice (their centre is at x 698, y 345 of the board's 1000 x 690)
+            sk = page.evaluate("""() => { const b = document.getElementById('board').getBoundingClientRect(), e = document.getElementById('bSkip'), r = e.getBoundingClientRect();
+                return { vis: !e.hidden && r.width > 0, x: ((r.left + r.right) / 2 - b.left) / b.width * 1000, y: ((r.top + r.bottom) / 2 - b.top) / b.height * 690 }; }""")
+            if not sk['vis'] or not (680 < sk['x'] < 716 and 330 < sk['y'] < 360): errors.append(f'{dice}: Skip turn not over the dice on the board: {sk}')
+            if page.is_visible('#bRoll'): errors.append(f"{dice}: board Roll button shown while the player can't move")
             page.wait_for_timeout(1800)   # it waits for the player, it doesn't move on by itself
-            if page.evaluate('window.__bg.S.g.phase') != 'move': errors.append(f'{dice}: the turn ended without End turn')
-            page.click('#dock .dialog.inline .acts button')
+            if page.evaluate('window.__bg.S.g.phase') != 'move': errors.append(f'{dice}: the turn ended without Skip turn')
+            page.click('#bSkip' if k % 2 else '#dock .dialog.inline .acts button')   # one case with each button
             page.wait_for_timeout(200)
-            if page.is_visible('#dock .dialog.inline'): errors.append(f'{dice}: explanation still open after End turn')
+            if page.is_visible('#bSkip'): errors.append(f'{dice}: board Skip turn still shown after skipping')
+            page.wait_for_timeout(200)
+            if page.is_visible('#dock .dialog.inline'): errors.append(f'{dice}: explanation still open after Skip turn')
             ph = page.evaluate('window.__bg.S.g.phase')
-            if ph == 'move': errors.append(f"{dice}: still the player's turn after End turn")
+            if ph == 'move': errors.append(f"{dice}: still the player's turn after Skip turn")
             page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(500)
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  {name}: no legal move: explained below the board, End turn")
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: board Roll button; no legal move: explained below the board, Skip turn there and on the board")
     for e in errors: print('      error:', e)
     return not errors
 
@@ -456,5 +536,6 @@ if __name__ == '__main__':
     results = [combined_move_check(), resign_offer_check(), level_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
     results += [no_move_check(n, VIEWPORTS[n]) for n in names]
+    if 'desktop' in names: results.append(level_offer_check())
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

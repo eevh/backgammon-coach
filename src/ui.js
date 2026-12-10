@@ -107,6 +107,32 @@ const LEVEL_TOAST = { easy: 'The computer plays weakly, and the coach stops you 
   hard: 'The computer plays well, and the coach is fairly strict.', perfect: 'The computer plays its very best, and the coach is strict.' };
 const strict = () => STRICT[ST.level] || 1;
 const BLUNDER = () => 0.08 * strict();   // equity loss from which a decision is a blunder at the current level
+const LEVEL_ORDER = ['easy', 'medium', 'hard', 'perfect'];
+function setLevel(v, quiet) {
+  ST.level = v; ST.streak = { level: v, n: 0 }; saveJSON('bgcoach.settings', ST);
+  document.querySelectorAll('input[name=lvl]').forEach(r => { r.checked = r.value === v; });
+  if (!quiet) toast(`${LEVEL_NAMES[v]}: ${LEVEL_TOAST[v]}`);
+}
+/* Games in a row won (n > 0) or lost (n < 0) at the current level, kept in the settings so it runs across matches.
+   Three in a row: offer a level up (or down). A no resets the count, so the offer comes back after three more. */
+const STREAK_ASK = 3;
+function countGame(winner) {
+  const k = ST.streak && ST.streak.level === ST.level ? ST.streak : { level: ST.level, n: 0 };
+  k.n = winner === 0 ? Math.max(k.n, 0) + 1 : Math.min(k.n, 0) - 1;
+  ST.streak = k; saveJSON('bgcoach.settings', ST);
+}
+async function offerLevelChange() {
+  const k = ST.streak; if (!k || k.level !== ST.level || Math.abs(k.n) < STREAK_ASK) return;
+  const i = LEVEL_ORDER.indexOf(ST.level), up = k.n > 0, to = LEVEL_ORDER[i + (up ? 1 : -1)];
+  if (!to) return;   // already at Expert (or Beginner): keep counting, nothing to offer
+  const cur = LEVEL_NAMES[ST.level], nxt = LEVEL_NAMES[to], n = Math.abs(k.n);
+  const html = up
+    ? `<p>You’ve won ${n} games in a row at ${cur} level. Ready for a stronger opponent?</p><p>At ${nxt} level ${LEVEL_TOAST[to].replace(/^The computer/, 'the computer')}</p>`
+    : `<p>The computer has won ${n} games in a row at ${cur} level. Want to make it a bit easier?</p><p>At ${nxt} level ${LEVEL_TOAST[to].replace(/^The computer/, 'the computer')}</p>`;
+  const a = await dialog({ cls: up ? 'good' : '', title: up ? `Move up to ${nxt}?` : `Move down to ${nxt}?`, html,
+    buttons: [{ label: `Stay at ${cur}`, value: 'stay', esc: true }, { label: up ? `Move up to ${nxt}` : `Move down to ${nxt}`, value: 'go', primary: true }] });
+  if (a === 'go') setLevel(to); else { ST.streak = { level: ST.level, n: 0 }; saveJSON('bgcoach.settings', ST); }
+}
 
 /* ---------- state ---------- */
 const S = { match: null, g: null, ts: null, stats: null, sel: null, dests: null, drag: null, busy: false,
@@ -400,7 +426,7 @@ function abortFlows() {
   const d = $('dialog'); d.onclick = null; d.hidden = true;
   $('overlay').hidden = true; $('banner').hidden = true; $('controls').hidden = false; $('boardModal').hidden = true; $('boardModal').classList.remove('peek');
   if (S.practice) { S.practice = null; updatePracticeBtn(); }
-  Object.assign(S, { preview: null, peek: false, busy: false, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
+  Object.assign(S, { preview: null, peek: false, busy: false, noMove: false, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
   statusLock = 0; $('board').style.cursor = '';
 }
 function newMatch() {
@@ -560,6 +586,9 @@ function updateUI() {
   const complete = ts && ts.played.length === ts.maxUsed;
   show('btnDone', ph === 'move' && (!ST.autoDone || complete)); $('btnDone').disabled = !complete || S.busy;
   $('btnRoll').disabled = S.busy;
+  // the same Roll, large, in the middle of the right half of the board where your dice land; Skip turn over the dice
+  show('bRoll', (ph === 'opening' || ph === 'preroll') && !S.busy && !S.preview);
+  show('bSkip', !!S.noMove && ph === 'move');
   if (Date.now() < statusLock) return;
   if (ph === 'opening') status('Roll to see who goes first.');
   else if (ph === 'preroll') status(canDouble(0) ? 'Your turn. Roll the dice, or offer a double first.' : 'Your turn. Roll the dice.');
@@ -634,12 +663,12 @@ function startHumanMove(dice) {
     maxUsed: list.maxUsed, finals: new Set(list.map(c => c.key)), cands: list, played: [], hist: [], memo: new Map() };
   S.sel = null; S.dests = null; $('hintSec').hidden = true;
   render(); updateUI(); saveGame(dice);
-  if (list.maxUsed === 0) {   // no legal move: say why below the board and wait for End turn
-    S.busy = true; updateUI();
+  if (list.maxUsed === 0) {   // no legal move: say why below the board and wait for Skip turn (also on the board, over the dice)
+    S.busy = true; S.noMove = true; updateUI();
     setLogText(lastHumanLi, 'cannot move'); coachReset();
     (async () => {
-      await dialog({ inline: true, title: 'You can’t move', html: `<p>${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'End turn', value: 'end', primary: true }] });
-      S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
+      await dialog({ inline: true, title: 'You can’t move', html: `<p>${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'Skip turn', value: 'end', primary: true }] });
+      S.noMove = false; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
     })();
     return;
   }
@@ -1447,7 +1476,7 @@ function statsSummaryHTML(scope) {
 async function endGame(winner, pts, how) {
   const g = S.g, m = S.match;
   g.phase = 'over'; S.ts = null; S.sel = null; S.dests = null; S.busy = false; render(); updateUI();
-  m.score[winner] += pts; updateScore();
+  m.score[winner] += pts; updateScore(); countGame(winner);
   const kind = how === 'gammon' ? 'a gammon' : how === 'backgammon' ? 'a backgammon' : how === 'pass' ? 'a passed double' : how === 'resign' ? 'by resignation' : 'a single game';
   logSep(`${winner === 0 ? 'You win' : 'The computer wins'} ${pts} point${pts > 1 ? 's' : ''} (${kind}).`);
   status(winner === 0 ? 'You won the game.' : 'The computer won the game.');
@@ -1459,6 +1488,7 @@ async function endGame(winner, pts, how) {
     const rating = pr < 2.5 ? 'world-class' : pr < 5 ? 'expert' : pr < 8 ? 'advanced' : pr < 12 ? 'intermediate' : pr < 18 ? 'casual' : 'beginner';
     const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? `You beat the computer at ${LEVEL_NAMES[ST.level]} level.` : `The computer took this one, at ${LEVEL_NAMES[ST.level]} level.`} The last game ${how === 'resign' ? 'was resigned for' : `ended in ${kind} worth`} ${pts} point${pts > 1 ? 's' : ''}.</p>` + statsSummaryHTML('match');
     await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the match' : 'The computer won the match', html, buttons: [{ label: 'Play another match', value: 'new', primary: true }] });
+    await offerLevelChange();
     newMatch();
     return;
   }
@@ -1466,6 +1496,7 @@ async function endGame(winner, pts, how) {
   const html = `<p class="big">${m.score[0]}–${m.score[1]}</p><p>${winner === 0 ? 'You win' : 'The computer wins'} ${kind}, worth ${pts} point${pts > 1 ? 's' : ''}${g.cube > 1 ? ` with the cube on ${g.cube}` : ''}. First to ${m.length} wins the match.</p>` +
     (nextCrawford ? `<p>${away(0) === 1 ? 'You are' : 'The computer is'} one point from victory, so the next game is the Crawford game: nobody may double in it.</p>` : '');
   await dialog({ cls: winner === 0 ? 'good' : '', title: winner === 0 ? 'You won the game' : 'The computer won the game', html, buttons: [{ label: 'Next game', value: 'next', primary: true }] });
+  await offerLevelChange();
   startGame();
 }
 
@@ -2057,6 +2088,8 @@ function init() {
   svg.addEventListener('pointerleave', clearHover);
   svg.addEventListener('contextmenu', e => e.preventDefault());   // right-click moves by the lower die
   $('btnRoll').onclick = onRoll;
+  $('bRoll').onclick = onRoll;
+  $('bSkip').onclick = () => { const b = document.querySelector('#dock .dialog.inline .acts .btn.primary'); if (S.noMove && b) b.click(); };
   $('btnDouble').onclick = onDouble;
   $('btnUndo').onclick = onUndo;
   $('btnDone').onclick = () => { if (S.ts && S.ts.played.length === S.ts.maxUsed && !S.busy) finishHumanMove(false); };
@@ -2073,7 +2106,7 @@ function init() {
   updateFullBtn();
   document.querySelectorAll('input[name=lvl]').forEach(r => {
     r.checked = r.value === ST.level;
-    r.onchange = () => { ST.level = r.value; saveJSON('bgcoach.settings', ST); toast(`${LEVEL_NAMES[ST.level]}: ${LEVEL_TOAST[ST.level]}`); };
+    r.onchange = () => setLevel(r.value);
   });
   document.addEventListener('keydown', e => {
     if (TOUR.open) { tourKey(e); return; }
@@ -2098,5 +2131,5 @@ function init() {
   if (first) setTimeout(() => startTour(true), 300);
 }
 init();
-window.__bg = { PRget: () => PR, severity, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
+window.__bg = { PRget: () => PR, severity, endGame, setLevel, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
 })();
