@@ -323,8 +323,13 @@ def level_check():
             got = page.evaluate("() => [0.003, 0.05, 0.1, 0.2, 0.3].map(x => window.__bg.severity(x))")
             if got != exp: errors.append(f'{lvl}: {got}, expected {exp}')
         if page.evaluate("JSON.parse(localStorage.getItem('bgcoach.settings')).level") != 'easy': errors.append('level not saved')
+        # the move list keeps a normal row height with only a few moves (it used to stretch them over the free space)
+        rows = page.evaluate("""() => { const ol = document.getElementById('log');
+            for (let i = 0; i < 3; i++) { const li = document.createElement('li'); li.className = 'me'; li.innerHTML = '<span class="who">You</span><span class="dice">3-1</span><span class="what">8/5 6/5</span><span class="mk"></span>'; ol.prepend(li); }
+            return [...ol.querySelectorAll('li.me')].map(l => Math.round(l.getBoundingClientRect().height)); }""")
+        if max(rows) > 40: errors.append(f'move rows stretched: heights {rows}')
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  desktop: levels Beginner to Expert, ratings scaled by level")
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: levels Beginner to Expert, ratings scaled by level; move rows keep their height")
     for e in errors: print('      error:', e)
     return not errors
 
