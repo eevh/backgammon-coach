@@ -525,7 +525,7 @@ function restoreGame() {
     else if (ph === 'preroll') beginHumanTurn();
     else if (ph === 'move' && dice) startHumanMove(dice);
     else if (ph === 'cpu' && dice) cpuPlay(dice);
-    else if (ph === 'cpu') cpuTurn();
+    else if (ph === 'cpu') cpuTurn('restore');
     else if (ph === 'cpuDouble') cpuTurn('double');
     else if (ph === 'cpuPass') endGame(1, g.cube, 'pass');
     else if (ph === 'over') startGame();
@@ -1446,6 +1446,7 @@ async function humanRespondToDouble() {
 }
 
 /* ---------- computer turn ---------- */
+const RESIGN_GAP = 4;   // computer turns without an offer to resign after the player declines one
 async function cpuMaybeResign() {
   const g = S.g, c = g.cube, pr = await Calc.call('evalBeforeRoll', [E.swap(g.P), ctxFor(1), 1]);
   const race = !E.contact(g.P), hp = E.pips(g.P, 0) + 2 * (15 - g.P[0]), cp = E.pips(g.P, 26);
@@ -1456,7 +1457,10 @@ async function cpuMaybeResign() {
   while (n > 1 && (n - 1) * c >= need) n--;
   const more = n === 1 ? pr[3] : n === 2 ? pr[4] : 0;
   const extra = more >= 0.05 && n * c < need ? ` If you play on, you win ${n === 1 ? 'a gammon' : 'a backgammon'} about ${pct(more)} of the time.` : '';
-  const pts = n * c, what = n === 3 ? 'a backgammon' : n === 2 ? 'a gammon' : 'a single game';
+  const pts = n * c;
+  // after a declined offer, wait RESIGN_GAP computer turns before offering the same (or less) again
+  if (g.rsnAt != null && g.cpuN - g.rsnAt <= RESIGN_GAP && pts <= g.rsnPts) return false;
+  const what = n === 3 ? 'a backgammon' : n === 2 ? 'a gammon' : 'a single game';
   const kind = n === 3 ? 'Backgammon' : n === 2 ? 'Gammon' : 'Single game';
   const ptxt = `${pts} point${pts > 1 ? 's' : ''}`;
   // what it concedes, at a glance: the points, how they add up, the three kinds with its offer marked, and the new score
@@ -1468,16 +1472,17 @@ async function cpuMaybeResign() {
     + `<div class="rsnScore">${wins ? 'If you accept, <b>you win the match</b>.' : `If you accept, the score becomes <b>You ${sc} – ${S.match.score[1]} Computer</b> (first to ${S.match.length}).`}</div></div>`;
   logLine(1, '', `offers to resign ${what} (${ptxt})`);
   const v = await boardQuestion({ cls: 'good', title: `The computer offers to resign ${what}`, html: card + `<p class="nums">It can no longer realistically win this game. Accept to take the points now, or decline and play on for more.${extra} It may offer again later.</p>` + PEEK_LINK + peekBar(`The computer offers ${what}: ${ptxt}. Accept?`), buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
-  if (v === 'no') { logLine(0, '', 'decline'); status('You declined. The computer plays on.', 1800); return false; }
+  if (v === 'no') { g.rsnAt = g.cpuN; g.rsnPts = pts; logLine(0, '', 'decline'); saveGame(); status('You declined. The computer plays on.', 1800); return false; }
   logLine(0, '', 'accept');
   S.busy = false; endGame(0, pts, 'resign');
   return true;
 }
-async function cpuTurn(resume) {   // resume 'double': after a reload, the computer's double is waiting for the answer
+async function cpuTurn(resume) {   // resume 'double': after a reload, the computer's double is waiting for the answer; 'restore': a reload in its turn
   const g = S.g; if (g.phase === 'over') return;
   g.turn = 1; g.phase = 'cpu'; S.busy = true; render(); updateUI();
   if (resume === 'double') { if (await answerDouble()) return; }
   else {
+    if (resume !== 'restore') g.cpuN = (g.cpuN || 0) + 1;   // a reload replays the same turn: don't count it twice
     saveGame();
     status('The computer is thinking…');
     await sleep(380);
