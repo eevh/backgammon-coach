@@ -317,7 +317,9 @@ Play and controls
   Blunder ??.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; the computer may decline. The computer offers to resign when it can't win, conceding the
-  most likely result (never more than the human needs for the match); the human may decline and play on.
+  most likely result (never more than the human needs for the match); the human may decline and play on. After a
+  decline it doesn't offer the same (or fewer) points again for 4 of its turns (`RESIGN_GAP`, `g.cpuN`/`g.rsnAt`
+  in the saved game, so a reload doesn't bring the offer back); a bigger offer may come sooner.
   Its offer names what it concedes in the title ("The computer offers to resign a gammon") and shows the points large, the
   cube ("Gammon × cube 2"), the three kinds with their points and its offer marked, and the score if you accept.
 - The computer's double and its offer to resign open as a modal on the board, with "Look at the board" (shrinks it to a bar

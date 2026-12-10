@@ -295,8 +295,28 @@ def resign_offer_check():
             if not on.startswith('Gammon'): errors.append(f'the offer marked should be Gammon: {on!r}')
             for w in want:
                 if w not in text: errors.append(f'cube {cube}: {w!r} missing from the offer')
+        # declined: no new offer for 4 computer turns (nor after a reload), then it may offer again
+        page.reload(); page.wait_for_timeout(300)
+        setup = """() => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+            P[0] = 12; P[1] = 2; P[2] = 1; P[26 + 12] = 15;
+            S.g.P = P; S.g.cube = 1; S.g.owner = -1; S.match.score = [0, 0]; S.g.phase = 'cpu'; B.cpuTurn(); }"""
+        def turn_offers():
+            page.evaluate(setup)
+            try:
+                page.wait_for_function("() => document.querySelector('#boardModal .dialog .rsn') || window.__bg.S.g.phase !== 'cpu'", timeout=8000)
+            except Exception: errors.append('the computer\'s turn did not finish'); return None
+            return page.query_selector('#boardModal .dialog .rsn') is not None
+        if not turn_offers(): errors.append('no first offer to decline')
+        else:
+            page.click('#boardModal button:has-text("Decline")')
+            page.wait_for_function("() => window.__bg.S.g.phase !== 'cpu'", timeout=8000)
+            page.reload(); page.wait_for_timeout(500)
+            if page.query_selector('#boardModal .dialog .rsn'): errors.append('a reload brought the declined offer back')
+            for t in range(1, 5):
+                if turn_offers(): errors.append(f'offered again {t} turn(s) after the decline'); break
+            if not turn_offers(): errors.append('no new offer 5 turns after the decline')
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  desktop: the computer's resign offer names the gammon, points, cube and new score")
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: the computer's resign offer names the gammon, points, cube and new score; after a decline it waits 4 turns")
     for e in errors: print('      error:', e)
     return not errors
 
