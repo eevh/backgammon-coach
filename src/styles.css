@@ -392,13 +392,11 @@ fieldset.seg{margin:0;min-width:0}
 .btn.boardBtn{position:absolute;left:69.8%;top:50%;transform:translate(-50%,-50%);z-index:3;font-size:clamp(15px,3.2cqw,26px);padding:.45em 1.2em;min-width:19%;max-width:24%;border-radius:999px;box-shadow:0 3px 14px rgba(0,0,0,.5);background:#F2B33D;border:2px solid #FFE3A6;color:#2A1C14}
 .btn.boardBtn:hover{background:#F7C25A;filter:none}
 .btn.boardBtn:focus-visible{outline:3px solid #fff;outline-offset:2px}
-/* the board's Roll button: two little dice that take turns, every 0.5 s, to hop, tip a quarter turn in the air onto a
-   new side and land with a squash (rollDice in ui.js); a pop when it appears and a springy press */
+/* the board's Roll button: on hover its two little dice take turns, every 0.5 s, to hop and tip onto a new side
+   (rollDice in ui.js, which also sets their tilt); a pop when it appears and a springy press */
 #bRoll{display:inline-flex;align-items:center;justify-content:center;gap:.45em;transition:transform .12s ease}
 #bRoll .dzs{display:inline-flex;gap:.12em}
 #bRoll .dz{width:1.05em;height:1.05em;overflow:visible;transform-origin:50% 50%;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
-#bRoll .d1{transform:rotate(-12deg)}
-#bRoll .d2{transform:rotate(9deg)}
 #bRoll:active{transform:translate(-50%,-50%) scale(.93)}
 #bRoll:not([hidden]){animation:rollIn .38s cubic-bezier(.3,1.6,.5,1) both}
 @keyframes rollIn{from{transform:translate(-50%,-50%) scale(.6);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}

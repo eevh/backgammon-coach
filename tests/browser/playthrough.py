@@ -406,13 +406,24 @@ def no_move_check(name, opts):
         if not geo['vis'] or geo['text'] != 'Roll': errors.append(f'board Roll button: {geo}')
         elif not (690 < geo['x'] < 706 and 335 < geo['y'] < 355 and geo['l'] > 574 and geo['r'] < 822 and geo['h'] >= 40):
             errors.append(f'board Roll button not centred on the right half or too small: {geo}')
-        # its two dice take turns to turn onto a new side every 0.5 s: within 1.5 s both must have changed
+        # its two dice stay still until hovered; then they take turns to turn onto a new side every 0.5 s, keeping the
+        # turn they land with (no snap back): within 1.5 s both must have changed
+        face = "[...document.querySelectorAll('#bRoll .dz')].map(d => d.querySelectorAll('circle').length)"
+        idle = page.evaluate(face); page.wait_for_timeout(1200)
+        if page.evaluate(face) != idle: errors.append("board Roll button's dice moved without hover")
+        page.hover('#bRoll')
         seen = []
         for _ in range(15):
             seen.append(page.evaluate("[...document.querySelectorAll('#bRoll .dz')].map(d => d.querySelectorAll('circle').length)"))
             page.wait_for_timeout(100)
         if any(len(f) != 2 for f in seen) or len({f[0] for f in seen}) < 2 or len({f[1] for f in seen}) < 2:
-            errors.append(f"board Roll button's dice didn't both turn onto a new side: {seen}")
+            errors.append(f"board Roll button's dice didn't both turn onto a new side on hover: {seen}")
+        tilt = page.evaluate("[...document.querySelectorAll('#bRoll .dz')].map(d => d.style.transform)")
+        page.wait_for_timeout(500)   # after a hop the die keeps the quarter turn it landed with
+        if not all('rotate' in t for t in tilt): errors.append(f"board Roll button's dice have no landed turn: {tilt}")
+        page.mouse.move(2, 2); page.wait_for_timeout(600)
+        a0 = page.evaluate(face); page.wait_for_timeout(1100)
+        if page.evaluate(face) != a0: errors.append("board Roll button's dice kept moving after the pointer left")
         page.click('#bRoll')
         try: page.wait_for_function("() => window.__bg.S.g.phase !== 'opening'", timeout=8000)
         except Exception: errors.append('the board Roll button did not roll')
