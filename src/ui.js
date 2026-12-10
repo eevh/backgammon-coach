@@ -685,6 +685,29 @@ function startHumanMove(dice) {
   if (g.P[25] > 0) selectSrc(25, true);
 }
 /* why the player can't move: entering from the bar, or every checker landing on points the computer holds */
+/* The board's Roll button: its two dice take turns, every 0.5 s, to hop, tip a quarter turn in the air onto a new
+   side and land with a small squash. Only while the button shows and the page is visible; never with reduced motion. */
+function dieFace(v) {
+  return '<rect x="2" y="2" width="20" height="20" rx="5" fill="#F8F4EB" stroke="#2A1C14" stroke-width="1.6"/>' +
+    (PIPS[v] || []).map(([dx, dy]) => `<circle cx="${12 + dx * 4.5}" cy="${12 + dy * 4.5}" r="2.1" fill="#1D2B31"/>`).join('');
+}
+function rollDice() {
+  const dz = [...document.querySelectorAll('#bRoll .dz')]; if (dz.length !== 2) return;
+  const faces = [3, 5], still = MQ('(prefers-reduced-motion: reduce)'); let turn = 0;
+  dz.forEach((d, i) => { d.innerHTML = dieFace(faces[i]); });
+  setInterval(() => {
+    if ($('bRoll').hidden || document.hidden || still.matches || !dz[0].animate) return;
+    const i = turn++ % 2, d = dz[i], r = i ? 9 : -12, dur = 380;
+    let v; do v = 1 + Math.floor(Math.random() * 6); while (v === faces[i]);
+    faces[i] = v;
+    d.animate([
+      { transform: `translateY(0) rotate(${r}deg) scale(1)` },
+      { transform: `translateY(-38%) rotate(${r + 45}deg) scale(1)`, offset: 0.45 },
+      { transform: `translateY(0) rotate(${r + 90}deg) scale(1.15, .82)`, offset: 0.8 },
+      { transform: `translateY(0) rotate(${r + 90}deg) scale(1)` }], { duration: dur, easing: 'ease-in-out' });
+    setTimeout(() => { d.innerHTML = dieFace(v); }, dur * 0.45);   // the new side shows at the top of the hop
+  }, 500);
+}
 function noMoveReason(P, dice) {
   const ds = dice[0] === dice[1] ? [dice[0]] : dice.slice().sort((a, b) => b - a), roll = `<b>${diceText(dice)}</b>`;
   if (P[25] > 0) {
@@ -2089,6 +2112,7 @@ function init() {
   svg.addEventListener('contextmenu', e => e.preventDefault());   // right-click moves by the lower die
   $('btnRoll').onclick = onRoll;
   $('bRoll').onclick = onRoll;
+  rollDice();
   $('bSkip').onclick = () => { const b = document.querySelector('#dock .dialog.inline .acts .btn.primary'); if (S.noMove && b) b.click(); };
   $('btnDouble').onclick = onDouble;
   $('btnUndo').onclick = onUndo;

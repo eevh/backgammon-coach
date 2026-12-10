@@ -392,22 +392,18 @@ fieldset.seg{margin:0;min-width:0}
 .btn.boardBtn{position:absolute;left:69.8%;top:50%;transform:translate(-50%,-50%);z-index:3;font-size:clamp(15px,3.2cqw,26px);padding:.45em 1.2em;min-width:19%;max-width:24%;border-radius:999px;box-shadow:0 3px 14px rgba(0,0,0,.5);background:#F2B33D;border:2px solid #FFE3A6;color:#2A1C14}
 .btn.boardBtn:hover{background:#F7C25A;filter:none}
 .btn.boardBtn:focus-visible{outline:3px solid #fff;outline-offset:2px}
-/* the board's Roll button: two little dice that hop now and then, tumble on hover, and a springy press */
+/* the board's Roll button: two little dice that take turns, every 0.5 s, to hop, tip a quarter turn in the air onto a
+   new side and land with a squash (rollDice in ui.js); a pop when it appears and a springy press */
 #bRoll{display:inline-flex;align-items:center;justify-content:center;gap:.45em;transition:transform .12s ease}
 #bRoll .dzs{display:inline-flex;gap:.12em}
-#bRoll .dz{width:1.05em;height:1.05em;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
-#bRoll .d1{transform:rotate(-12deg);animation:dzHop 3.6s ease-in-out infinite}
-#bRoll .d2{transform:rotate(9deg);animation:dzHop 3.6s ease-in-out .14s infinite}
-#bRoll:hover .d1{animation:dzTumble .55s ease-in-out infinite}
-#bRoll:hover .d2{animation:dzTumble .55s ease-in-out .1s infinite reverse}
+#bRoll .dz{width:1.05em;height:1.05em;overflow:visible;transform-origin:50% 50%;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
+#bRoll .d1{transform:rotate(-12deg)}
+#bRoll .d2{transform:rotate(9deg)}
 #bRoll:active{transform:translate(-50%,-50%) scale(.93)}
 #bRoll:not([hidden]){animation:rollIn .38s cubic-bezier(.3,1.6,.5,1) both}
-@keyframes dzHop{0%,78%,100%{transform:translateY(0) rotate(var(--r,0deg))}84%{transform:translateY(-.32em) rotate(calc(var(--r,0deg) + 90deg))}90%{transform:translateY(0) rotate(calc(var(--r,0deg) + 180deg))}94%{transform:translateY(-.1em) rotate(calc(var(--r,0deg) + 180deg))}}
-#bRoll .d1{--r:-12deg}#bRoll .d2{--r:9deg}
-@keyframes dzTumble{0%{transform:rotate(0) translateY(0)}25%{transform:rotate(90deg) translateY(-.15em)}50%{transform:rotate(180deg) translateY(0)}75%{transform:rotate(270deg) translateY(-.15em)}100%{transform:rotate(360deg) translateY(0)}}
 @keyframes rollIn{from{transform:translate(-50%,-50%) scale(.6);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
-@media (prefers-reduced-motion: reduce){#bRoll,#bRoll .dz,#bRoll:not([hidden]){animation:none!important;transition:none}}
-.btn#bSkip{min-width:0;padding:.45em 1.2em;font-size:clamp(13px,2.4cqw,20px)}
+@media (prefers-reduced-motion: reduce){#bRoll,#bRoll:not([hidden]){animation:none!important;transition:none}}
+.btn#bSkip{min-width:0;max-width:none;white-space:nowrap;padding:.45em 1.2em;font-size:clamp(13px,2.4cqw,20px);top:55.5%;transform:translate(-50%,0)}   /* top just below the dice */
 .tour .hole .rating{left:50%;top:50%;cursor:default;font-size:clamp(11px,1.3vw,15px)}
 .tour.nohole .hole > *{display:none}
 .tour.nohole .hole{left:50%;top:50%;width:0;height:0;outline:none}
