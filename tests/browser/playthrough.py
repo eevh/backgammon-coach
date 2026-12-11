@@ -410,7 +410,13 @@ def review_check(name, opts):
         # while the computer moves, a click only says to wait
         page.evaluate("document.querySelector('#log li.review').click()")
         if page.is_visible('#dock .dialog.review'): errors.append('review opened during the computer\'s turn')
-        page.wait_for_function("() => window.__bg.S.g.phase === 'preroll'", timeout=30000)
+        page.wait_for_function("() => window.__bg.S.g.phase === 'preroll' && !window.__bg.S.busy", timeout=30000)
+        page.wait_for_timeout(300)
+        # the coach panel's "Show the stronger play" while you wait to roll: Roll must come back afterwards
+        page.evaluate("document.querySelector('[data-show-best]').click()"); page.wait_for_timeout(200)
+        if page.is_visible('#bRoll'): errors.append('Roll shown while the coach shows the stronger play')
+        page.locator('#banner button.primary').click(); page.wait_for_timeout(200)
+        if not page.is_visible('#bRoll'): errors.append('Roll gone after Back to the game from the coach\'s stronger play')
         page.reload(); page.wait_for_timeout(500)
         before = page.evaluate("[Array.from(window.__bg.S.g.P).join(','), window.__bg.S.g.phase, document.getElementById('log').children.length]")
         rows = page.evaluate("[...document.querySelectorAll('#log li.review')].map(l => l.textContent)")
