@@ -262,6 +262,9 @@ Coach and ratings
   Expert only. Error rates are not scaled.
 - The level control is labelled "Level" (Beginner, Intermediate, Advanced, Expert): it sets the computer's strength and the
   coach's strictness together.
+- The level can't change during a match (since 11 December 2026; `changeLevel` in ui.js): choosing another level asks
+  "Start a new match at X?" (Keep playing leaves the level and the match as they were). Before the first roll of a
+  match (`matchInProgress()` false) it just changes, without asking. The level offers after a match use `setLevel`.
 - Levels are unlocked one by one (since 10 December 2026): a new player has Beginner only; winning 3 matches at the
   highest open level opens the next (`ST.unlocked`, `ST.wins` per level in `bgcoach.settings`). Locked levels show a
   padlock, can't be chosen, and say on click or hover how many wins are still needed; lower levels stay open. Settings
@@ -279,16 +282,28 @@ Coach and ratings
   clickable rolls shrink the modal to a bar so the board is visible.
 - Explanations come first from the roll-by-roll analysis ("after your play, the computer hits you with ..."), then
   rule-based "general principles". Only mention blocking points when an opponent checker is still behind them.
+- The level also sets how the coach explains (since 11 December 2026; `explainBody`, `explainShort`, `cubeText` in
+  ui.js), in the blunder dialog, the coach panel, practice and cube mistakes:
+  Beginner: plain words, one reason (`plainReason`), a tip (`TIPS`, by kind of mistake), one chance ("Your chance to
+  win this game: 37% instead of 50%"); cube mistakes in "games in 10"; no equity or jargon.
+  Intermediate: what the computer can do next (two roll stories), one general principle, the win and gammon table,
+  the cost in match winning chances.
+  Advanced: one line per story with shot counts and clickable rolls ("Return shots 30/36, stronger play 11/36"), the
+  top 3 plays plus yours (`rankTable`) with equity; title "Blunder: −0.471".
+  Expert: numbers only: the top 5 plays plus yours with W/G/BG/L G and equity, the shot counts, title
+  "Blunder −0.471 (−3.5% MWC)"; cube mistakes as the match winning chances of no double / double-take / double-pass
+  (or take / pass) with the take point.
 - Score-aware: no gammon advice when a gammon can't change the match result; no doubling when one game wins it.
 - Racing to save a gammon is coached like any other move. (Until 4 December 2026 it showed a grey "Hard to judge"
   instead of Inaccuracy or Blunder and skipped stats and practice; dropped once rollouts showed the engine is
   reliable there.)
 - Missed double: flagged once per game unless the cube changes.
 - Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
-- When the player can't move, a short panel below the board (as tall as its text; the board keeps its size, unlike
-  practice panels; `brief` in `dialog`) says why (the bar's entry points are held, or every
-  landing point is held, naming the dice) and waits for the "Skip turn" button on the board, just below the dice so
-  they stay readable (since 11 December 2026 not also in the panel; Escape skips too); the turn doesn't pass by itself.
+- When the player can't move, the status line under the board says why, like "Your turn" (since 11 December 2026;
+  before, a panel below the board did): the bar's entry points are held, or every landing point is held, naming the
+  dice. It waits for the "Skip turn" button on the board, just below the dice so they stay readable, styled like the
+  Roll button and not focused (a focus ring made it look different); Space, Enter or Escape skip too, whatever button
+  has the focus. The turn doesn't pass by itself.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
 - Statistics summary only at the end of the match, not after each game.
 
@@ -315,6 +330,12 @@ Play and controls
   that side's colour, and the computer's rows are tinted red with a red left edge, so your moves and the computer's are told apart at a glance.
   Marks after your moves: Best a blue double checkmark (the badge's blue), Good a green checkmark, Inaccuracy ?,
   Blunder ??.
+- Your rated moves in the move list can be clicked (or Enter) to look back (since 11 December 2026; `keepForReview`,
+  `reviewMove` in ui.js): the board shows the position before the move with its dice, the coach's verdict at the
+  current level opens below it (Show my play, Show stronger play, the clickable rolls), and Back to the game or Escape
+  returns. The game doesn't change. Each row keeps the position before and after, the dice and the match context in
+  `data-*` attributes, so it works after a reload. Not while the computer moves, a move is half played, a panel is
+  open or in practice (a toast says why). Forced moves and "cannot move" rows aren't clickable.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; the computer may decline. The computer offers to resign when it can't win, conceding the
   most likely result (never more than the human needs for the match); the human may decline and play on. After a

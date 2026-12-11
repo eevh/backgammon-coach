@@ -286,7 +286,10 @@ function diceSVG() {
     if (o.c) s += dieSVG(G.lx + 3 * G.pw, G.mid, o.c, 1, false, 54);
     return s;
   }
-  const d = g.dice; if (!d) return '';
+  return diceOf(g.dice);
+}
+function diceOf(d) {
+  let s = ''; if (!d) return '';
   const cx = d.side === 0 ? G.rx + 3 * G.pw : G.lx + 3 * G.pw;
   const n = d.vals.length, sz = n > 2 ? 46 : 54, gap = sz + 10;
   d.vals.forEach((v, i) => { s += dieSVG(cx + (i - (n - 1) / 2) * gap, G.mid, v, d.side, d.used[i], sz); });
@@ -336,7 +339,7 @@ function render() {
   if (P[51]) s += stackSVG(1, 25, P[51]);
   s += offSVG(0, P[0]) + offSVG(1, P[26]);
   for (const e of S.extra) s += checkerSVG(e.side, e.x, e.y, '');
-  s += cubeSVG() + (S.preview ? '' : diceSVG()) + pipSVG(P);
+  s += cubeSVG() + (S.preview ? (S.preview.dice ? diceOf({ side: 0, vals: S.preview.dice, used: S.preview.dice.map(() => !!S.preview.steps.length) }) : '') : diceSVG()) + pipSVG(P);
   $('dyn').innerHTML = s;
   $('nums').style.display = ST.showNumbers ? '' : 'none';
   updateRating();
@@ -470,7 +473,7 @@ function abortFlows() {
   const d = $('dialog'); d.onclick = null; d.hidden = true;
   $('overlay').hidden = true; $('banner').hidden = true; $('controls').hidden = false; $('boardModal').hidden = true; $('boardModal').classList.remove('peek');
   if (S.practice) { S.practice = null; updatePracticeBtn(); }
-  Object.assign(S, { preview: null, peek: false, busy: false, noMove: false, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
+  Object.assign(S, { preview: null, peek: false, busy: false, noMove: false, skipTurn: null, moving: null, hidden: [], extra: [], sel: null, dests: null, hv: null, drag: null, ghost: null, hover: null, ts: null });
   statusLock = 0; $('board').style.cursor = '';
 }
 function newMatch() {
@@ -638,6 +641,7 @@ function updateUI() {
   if (Date.now() < statusLock) return;
   if (ph === 'opening') status('Roll to see who goes first.');
   else if (ph === 'preroll') status(canDouble(0) ? 'Your turn. Roll the dice, or offer a double first.' : 'Your turn. Roll the dice.');
+  else if (ph === 'move' && S.noMove) status(`<b>You can’t move.</b> ${S.noMove}`);
   else if (ph === 'move' && ts) {
     const left = ts.maxUsed - ts.played.length;
     if (!left) status(`Move complete. Press <b>Done</b>, or <b>Undo</b> to change it.`);
@@ -709,15 +713,12 @@ function startHumanMove(dice) {
     maxUsed: list.maxUsed, finals: new Set(list.map(c => c.key)), cands: list, played: [], hist: [], memo: new Map() };
   S.sel = null; S.dests = null; $('hintSec').hidden = true;
   render(); updateUI(); saveGame(dice);
-  if (list.maxUsed === 0) {   // no legal move: say why below the board and wait for Skip turn on the board, just below the dice
-    S.busy = true; S.noMove = true; updateUI();
+  if (list.maxUsed === 0) {   // no legal move: the status line says why; wait for Skip turn on the board, just below the dice
+    S.busy = true; S.noMove = noMoveReason(g.P, dice); updateUI();
     setLogText(lastHumanLi, 'cannot move'); coachReset();
     (async () => {
-      // the panel's own button is hidden (styles.css): the board's Skip turn and Escape close it
-      const p = dialog({ inline: true, brief: true, title: 'You can’t move', html: `<p><b>You can’t move.</b> ${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'Skip turn', value: 'end', primary: true }] });
-      $('bSkip').focus({ preventScroll: true });
-      await p;
-      S.noMove = false; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
+      await hold(new Promise(res => { S.skipTurn = res; }));   // the board's Skip turn, or Enter, Space or Escape
+      S.skipTurn = null; S.noMove = false; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
     })();
     return;
   }
@@ -848,6 +849,7 @@ async function finishHumanMove(forced) {
   S.busy = true; S.sel = null; S.dests = null; g.phase = 'review'; updateUI();
   const userKey = E.key(g.P);
   setLogText(lastHumanLi, E.fmtMove(ts.played));
+  if (!forced && ts.cands.length > 1) keepForReview(lastHumanLi, ts, g.P);
   if (g.P[0] === 15) { S.busy = false; return bearoffWin(0); }
   saveGame(null, 'cpu');   // the move is final: a reload goes on with the computer's turn
   if (forced || ts.cands.length <= 1) { coachReset(); S.rating = null; updateRating(); }
@@ -947,9 +949,8 @@ function judgePlay(an, ts) {
   savePosition({ type: 'move', P: ts.start, dice: ts.dice.slice(), your: um, loss, sev, tag: tagFor(reasons) });
   const dm = (an.best.mwc2 - u.mwc2) * 100;
   const title = sev === 'blunder' ? 'Blunder' : 'Inaccuracy';
-  coach(sev, title, `<p>You played <span class="mv">${esc(um)}</span>. Stronger is <span class="mv">${esc(bm)}</span>.</p><p>${firstReason(reasons)}</p>` +
-    `<p class="nums">Cost ${loss.toFixed(3)} equity, ${dm.toFixed(1)} points of match winning chances.</p>` +
-    `<p><button class="linkbtn" data-show-best>Show the stronger play</button></p>`);
+  coach(sev, title, explainShort(reasons, an, um, bm, loss, dm) +
+    `<p><button class="linkbtn" data-show-best>${xLevel() === 'easy' ? 'Show the better play' : 'Show the stronger play'}</button></p>`);
   const sb = document.querySelector('[data-show-best]');
   const startCopy = ts.start.slice(), steps = an.best.steps;
   if (sb) sb.onclick = () => { if (!S.busy && !S.preview) previewOnly(startCopy, steps, `Stronger play: ${bm}`); };
@@ -1147,7 +1148,7 @@ async function practiceCheckMove() {
     html = `<p>${loss < 0.005 ? `<span class="mv">${esc(um)}</span> is the strongest play.` : `<span class="mv">${esc(um)}</span> is within ${loss.toFixed(3)} of the top choice, <span class="mv">${esc(bm)}</span>, so it counts as correct.`}</p>`;
   } else {
     title = loss >= BLUNDER() ? 'Still a blunder' : 'Not quite'; cls = loss >= BLUNDER() ? 'blunder' : 'inaccuracy';
-    html = `<p>You played <span class="mv">${esc(um)}</span>. The stronger play is <span class="mv">${esc(bm)}</span>, which is ${loss.toFixed(3)} better.</p>` + explanationHTML(buildExplanation(an, ts), true);
+    html = explainBody(buildExplanation(an, ts), an, um, bm, loss, (an.best.mwc2 - an.user.mwc2) * 100, true);
   }
   html += `<p class="nums">${attemptNote(ok)} ${progressLine()}</p>`;
   const buttons = ok ? [{ label: 'Stop practice', value: 'stop' }, { label: nextLabel(), value: 'next', primary: true }]
@@ -1174,22 +1175,22 @@ async function cubeVerdict(role, choice) {
     const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp), sl = scoreLine(ctx, 0);
     if (choice === 'double') {
       if (ca.action === 'double') return { ok: true, title: 'Right to double', text: ca.reason === 'cash' ? `The computer should pass: it wins only ${cpu} of the time and needs ${tp} to take.` : ca.reason === 'free' ? 'Doubling costs you nothing at this score.' : `You win ${you} of the time, enough to double, and the computer still has a take (it needs ${tp}).` };
-      if (ca.reason === 'toogood') { const loss = Math.max(0, (ca.ND - ca.DP) * ca.scale); return { ok: loss < 0.03 * strict(), level: lvlOf(loss), title: 'Too good to double', text: `You win a gammon ${pct(ca.gD)} of the time. Playing on is worth more than cashing ${pl(c)} now. ${sl}` }; }
+      if (ca.reason === 'toogood') { const loss = Math.max(0, (ca.ND - ca.DP) * ca.scale); return { ok: loss < 0.03 * strict(), level: lvlOf(loss), title: 'Too good to double', text: cubeText('toogood', ca, `You win a gammon ${pct(ca.gD)} of the time. Playing on is worth more than cashing ${pl(c)} now. ${sl}`) }; }
       const loss = Math.max(0.01, 0.5 * cubeLoss(ca.pT - (ca.tp + ca.gap), ca));
-      return { ok: loss < 0.04 * strict(), level: lvlOf(loss), title: loss < 0.04 * strict() ? 'A little early, but acceptable' : 'Too early to double', text: `You win ${you} of the time. The computer has an easy take (it has ${cpu}, needs only ${tp}) and would then own the cube. ${sl}` };
+      return { ok: loss < 0.04 * strict(), level: lvlOf(loss), title: loss < 0.04 * strict() ? 'A little early, but acceptable' : 'Too early to double', text: cubeText('early', ca, `You win ${you} of the time. The computer has an easy take (it has ${cpu}, needs only ${tp}) and would then own the cube. ${sl}`) };
     }
     if (ca.action !== 'double') return { ok: true, title: ca.reason === 'toogood' ? 'Right to play on' : 'Right not to double', text: ca.reason === 'toogood' ? `You are too good to double: you win a gammon ${pct(ca.gD)} of the time, which is worth more than cashing now.` : ca.reason === 'dead' ? 'Winning this game already wins you the match, so doubling can’t help.' : `You win ${you} of the time. That isn’t enough to double yet, and the computer would have an easy take (it needs ${tp}).` };
-    if (ca.reason === 'cash') { const loss = 0.5 * cubeLoss(ca.tp - ca.pT, ca); return { ok: loss < 0.04 * strict(), level: lvlOf(loss), title: 'You should double', text: `The computer has only ${cpu} and needs ${tp} to take, so it should pass. Rolling instead risks losing your market. ${sl}` }; }
-    if (ca.reason === 'free') return { ok: false, level: 'inaccuracy', title: 'You should double', text: 'Doubling costs you nothing at this score: the computer needs so few points that a bigger cube can’t hurt you.' };
+    if (ca.reason === 'cash') { const loss = 0.5 * cubeLoss(ca.tp - ca.pT, ca); return { ok: loss < 0.04 * strict(), level: lvlOf(loss), title: 'You should double', text: cubeText('cash', ca, `The computer has only ${cpu} and needs ${tp} to take, so it should pass. Rolling instead risks losing your market. ${sl}`) }; }
+    if (ca.reason === 'free') return { ok: false, level: 'inaccuracy', title: 'You should double', text: cubeText('free', ca, 'Doubling costs you nothing at this score: the computer needs so few points that a bigger cube can’t hurt you.') };
     const inside = ca.tp + ca.gap - ca.pT;
-    return { ok: inside < 0.03, level: 'inaccuracy', title: inside < 0.03 ? 'Close decision' : 'A good moment to double', text: `You win ${you} of the time and the computer still has a take (it has ${cpu}, needs ${tp}). ${inside < 0.03 ? 'Rolling is fine here; doubling would also be reasonable.' : 'Doubling now makes it play on for higher stakes while you are the favourite.'} ${sl}` };
+    return { ok: inside < 0.03, level: 'inaccuracy', title: inside < 0.03 ? 'Close decision' : 'A good moment to double', text: inside < 0.03 ? `You win ${you} of the time and the computer still has a take (it has ${cpu}, needs ${tp}). Rolling is fine here; doubling would also be reasonable. ${sl}` : cubeText('window', ca, `You win ${you} of the time and the computer still has a take (it has ${cpu}, needs ${tp}). Doubling now makes it play on for higher stakes while you are the favourite. ${sl}`) };
   }
   const ctxD = ctxFor(1), pr = await cubeEval(E.swap(g.P), ctxD), ca = E.cubeAnalysis(pr, ctxD);
   const m = ca.takeMargin, loss = cubeLoss(m, ca), you = pct(ca.pT), tp = pct(ca.tp), sl = scoreLine(ctxFor(0), 0);
   if (choice === 'take') return m >= 0 || loss < 0.03 * strict() ? { ok: true, title: m >= 0 ? 'Right to take' : 'A close take', text: `You win ${you} of the time and need ${tp} to take at this score.` }
-    : { ok: false, level: lvlOf(loss), title: 'This is a pass', text: `You win only ${you} of the time, but a take needs ${tp}. Passing loses ${pl(c)}; taking risks ${2 * c} or more. ${sl}` };
+    : { ok: false, level: lvlOf(loss), title: 'This is a pass', text: cubeText('take', ca, `You win only ${you} of the time, but a take needs ${tp}. Passing loses ${pl(c)}; taking risks ${2 * c} or more. ${sl}`) };
   return m <= 0 || loss < 0.03 * strict() ? { ok: true, title: m <= 0 ? 'Right to pass' : 'A close pass', text: `You win only ${you} of the time and would need ${tp} to take.` }
-    : { ok: false, level: lvlOf(loss), title: 'This is a take', text: `You win ${you} of the time and need only ${tp} to take. Passing gives away ${pl(c)} for certain; taking keeps you in the game and you would own the cube. ${sl}` };
+    : { ok: false, level: lvlOf(loss), title: 'This is a take', text: cubeText('pass', ca, `You win ${you} of the time and need only ${tp} to take. Passing gives away ${pl(c)} for certain; taking keeps you in the game and you would own the cube. ${sl}`) };
 }
 async function practiceCube(it) {
   const g = S.g, c = g.cube, sl = scoreLine(ctxFor(0), 0);
@@ -1241,17 +1242,17 @@ function buildExplanation(an, ts) {
     .filter(r => !/^The difference is positional/.test(r) || !rs.stories.length);
   return { stories: rs.stories, general: general.slice(0, rs.stories.length ? 2 : 3) };
 }
-function explanationHTML(x, chip) {
+function explanationHTML(x, chip, gHead) {
   let h = '';
   if (x.stories.length) {
     h += `<h3 class="sub">What the computer can do next</h3><ul class="why">${x.stories.map(st => `<li>${storyText(st, chip)}</li>`).join('')}</ul>`;
     if (chip) h += `<p class="pvnote" id="pvNote">Click a roll to see the computer’s answer on the board.</p>`;
   } else h += `<p class="pvnote">The difference doesn’t come from a few specific rolls by the computer; it is about how your position develops over the next turns.</p>`;
-  if (x.general.length) h += `<h3 class="sub">General principles</h3><ul class="why">${x.general.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
+  if (x.general.length) h += `<h3 class="sub">${gHead || 'General principles'}</h3><ul class="why">${x.general.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
   return h;
 }
 function firstReason(x) { return x.stories.length ? storyText(x.stories[0], false) : (x.general[0] || ''); }
-function wireRollChips(an, toggleBtnLabel) {
+function wireRollChips(an, toggleBtnLabel, base) {   // base: what the board shows when no roll is pressed (a review)
   const d = $('dialog');
   d.onclick = e => {
     const el = e.target.closest && e.target.closest('.rollchip'); if (!el) return;
@@ -1259,7 +1260,7 @@ function wireRollChips(an, toggleBtnLabel) {
     d.querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false'));
     const tb = d.querySelector('.acts button'); if (tb) tb.textContent = toggleBtnLabel;
     const note = $('pvNote');
-    if (on) { S.preview = null; if (note) note.textContent = 'Click a roll to see the computer’s answer on the board.'; }
+    if (on) { S.preview = base || null; if (note) note.textContent = 'Click a roll to see the computer’s answer on the board.'; }
     else {
       d.querySelectorAll(`.rollchip[data-roll="${i}"]`).forEach(c => c.setAttribute('aria-pressed', 'true'));
       S.preview = { P: an.user.pos.slice(), steps: r.steps, side: 1 };
@@ -1268,24 +1269,126 @@ function wireRollChips(an, toggleBtnLabel) {
     render();
   };
 }
-async function blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) {
-  const b = an.best;
-  for (;;) {
-    const html = `<p>You played <span class="mv">${esc(um)}</span>. The stronger play is <span class="mv">${esc(bm)}</span>.</p>` +
-      explanationHTML(reasons, true) +
+/* ---------- explanations by level ----------
+   The level sets how the coach explains, as well as how strictly it judges: Beginner gets plain words, one reason and
+   one tip; Intermediate what the computer can do next, one principle and the win and gammon chances; Advanced shot
+   counts, the top 3 plays and equity; Expert numbers only, like an analysis program. */
+function xLevel() { return LEVEL_NAMES[ST.level] ? ST.level : 'medium'; }
+const pct0 = x => Math.round(x * 100) + '%';
+function shotsOf(det) { return det ? det.reduce((t, r) => t + (r.ev.hits.length ? r.w : 0), 0) : 0; }
+function rollsOf36(n) { return `${n} of its 36 rolls${n >= 19 ? ', more often than not' : n >= 9 ? `, about one time in ${Math.round(36 / n)}` : ''}`; }
+function plainReason(x, an) {
+  const st = x.stories[0];
+  if (!st) return x.general[0] ? esc(x.general[0]) : 'The better play leaves you in a stronger position for the next few turns.';
+  const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
+  if (st.kind === 'hit' || st.kind === 'double') {
+    const t = su > sb ? `Your play leaves checkers on their own where the computer can hit them: it hits with ${rollsOf36(su)}. After the better play, ${sb ? 'only ' + sb : 'none'} of its rolls hit.`
+      : `With ${rollsOf36(st.n)} the computer hits one of your checkers. After the better play, those rolls don’t hit.`;
+    return t + (st.kind === 'double' ? ' With some rolls it can even hit two.' : '');
+  }
+  if (st.kind === 'dance') return `The computer has a checker on the bar. After the better play it stays stuck there with ${rollsOf36(st.n)}; after your play it comes in.`;
+  if (st.kind === 'point') return `After your play, the computer can make its ${ptWord(st.point)} with ${rollsOf36(st.n)}. Every point it makes is one more your checkers can’t land on.`;
+  return `After your play, the computer can bring a back checker to safety with ${rollsOf36(st.n)}. The better play keeps it trapped.`;
+}
+const TIPS = {
+  hit: 'A checker on its own can be hit and sent back to the start. Leave as few of them as you can where the computer can reach them.',
+  double: 'Leaving two checkers open at once is risky: the computer may hit both.',
+  dance: 'When the computer has a checker on the bar, making points in your home board keeps it stuck there.',
+  point: 'Don’t make it easy for the computer to build points: each one blocks your checkers.',
+  escape: 'Keep the computer’s back checkers trapped behind your points; once they get away, your advantage shrinks.' };
+function plainNums(u, b) {
+  const [uw, bw] = [u.probs2[0], b.probs2[0]], [ul, bl] = [u.probs2[3], b.probs2[3]], [ug, bg] = [u.probs2[1], b.probs2[1]];
+  if (bw - uw >= 0.01 || (bl - ul < 0.01 && ug - bg < 0.01)) return `Your chance to win this game: ${pct0(uw)} instead of ${pct0(bw)}.`;
+  if (ul - bl >= bg - ug) return `Your chance to lose a gammon (double points): ${pct0(ul)} instead of ${pct0(bl)}.`;
+  return `Your chance to win a gammon (double points): ${pct0(ug)} instead of ${pct0(bg)}.`;
+}
+function chipsOf(st, chip) {
+  const shown = st.rolls.slice(0, 5).map(r => chip ? `<button type="button" class="rollchip" data-roll="${r.i}" aria-pressed="false" title="Show the computer’s answer to ${rollLabel(r)} after your play">${rollLabel(r)}</button>` : rollLabel(r));
+  return shown.join(' ') + (st.rolls.length > 5 ? ' …' : '');
+}
+function terseLines(x, an, chip) {
+  const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
+  return x.stories.map(st => {
+    const R = chipsOf(st, chip);
+    if (st.kind === 'hit') return su > sb ? `Return shots ${su}/36, stronger play ${sb}/36: ${R}` : `Hits ${st.n}/36 that miss after the stronger play: ${R}`;
+    if (st.kind === 'double') return `Double hits ${st.n}/36: ${R}`;
+    if (st.kind === 'dance') return `Enters with ${st.n}/36 that dance after the stronger play: ${R}`;
+    if (st.kind === 'point') return `Makes its ${ptWord(st.point)} ${st.n}/36: ${R}`;
+    return `Escapes a back checker ${st.n}/36: ${R}`;
+  });
+}
+function shotsLine(an) {
+  const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
+  return su || sb ? `Shots ${su}/36 vs ${sb}/36` : '';
+}
+/* the top n plays, and yours below them if it isn't among them; full adds backgammons (Expert) */
+function rankTable(an, n, full) {
+  const uk = an.user && an.user.key, ui = an.ranked.findIndex(r => r.c.key === uk);
+  const rows = an.ranked.slice(0, n).map((r, i) => [r, i]); if (ui >= n) rows.push([an.ranked[ui], ui]);
+  const f = x => (x * 100).toFixed(1);
+  const head = full ? '<th>W</th><th>G</th><th>BG</th><th>L G</th>' : '<th>Win</th><th>Gammon</th><th>Lose g.</th>';
+  return `<table class="rank"><thead><tr><th>#</th><th class="pl">Play</th>${head}<th>Equity</th></tr></thead><tbody>` + rows.map(([r, i]) => {
+    const p = r.c.probs2, cells = full ? [p[0], p[1], p[2], p[3]] : [p[0], p[1], p[3]];
+    return `<tr${i === ui ? ' class="you" title="Your play"' : ''}><td>${i + 1}</td><td class="pl">${esc(E.fmtMove(r.c.steps))}</td>${cells.map(v => `<td>${f(v)}</td>`).join('')}<td>${i ? '−' + r.loss.toFixed(3) : 'best'}</td></tr>`;
+  }).join('') + '</tbody></table>';
+}
+function gammonNote(short) {
+  if (away(0) > S.g.cube) return '';
+  return short ? ' Gammons don’t count for you.' : ` You need only ${plural(away(0), 'more point')}, so winning a gammon adds nothing here.`;
+}
+/* The explanation of a checker-play mistake at the current level; chip: rolls can be clicked to show the answer */
+function explainBody(x, an, um, bm, loss, dm, chip) {
+  const lv = xLevel(), u = an.user, b = an.best;
+  if (lv === 'easy') {
+    const tip = x.stories.length ? TIPS[x.stories[0].kind] : '';
+    return `<p>You played <span class="mv">${esc(um)}</span>. Better was <span class="mv">${esc(bm)}</span>.</p><p>${plainReason(x, an)}</p>` +
+      (tip ? `<p class="coachTip"><b>Tip:</b> ${tip}</p>` : '') + `<p class="nums">${plainNums(u, b)}</p>`;
+  }
+  if (lv === 'medium') {
+    return `<p>You played <span class="mv">${esc(um)}</span>. The stronger play is <span class="mv">${esc(bm)}</span>.</p>` +
+      explanationHTML({ stories: x.stories.slice(0, 2), general: x.general.slice(0, 1) }, chip, 'General principle') +
       `<div class="cmp"><span></span><span class="h">Your play</span><span class="h">Stronger play</span>` +
       `<span class="h">Win game</span><span class="v">${pct(u.probs2[0])}</span><span class="v">${pct(b.probs2[0])}</span>` +
       `<span class="h">Win gammon</span><span class="v">${pct(u.probs2[1])}</span><span class="v">${pct(b.probs2[1])}</span>` +
       `<span class="h">Lose gammon</span><span class="v">${pct(u.probs2[3])}</span><span class="v">${pct(b.probs2[3])}</span></div>` +
-      `<div class="peekbar"><span id="peekText"></span><button type="button" class="linkbtn" data-unpeek>Back to the explanation</button></div>` +
-      `<p class="nums">This costs ${loss.toFixed(3)} in equity and ${dm.toFixed(1)} points of match winning chances.${away(0) <= S.g.cube ? ' You need only ' + away(0) + ' more point' + (away(0) > 1 ? 's' : '') + ', so winning a gammon adds nothing here.' : ''}</p>`;
+      `<p class="nums">This costs ${dm.toFixed(1)} points of match winning chances.${gammonNote(false)}</p>`;
+  }
+  if (lv === 'hard') {
+    const ls = terseLines(x, an, chip);
+    return (ls.length ? `<ul class="why terse">${ls.map(l => `<li>${l}</li>`).join('')}</ul>` + (chip ? `<p class="pvnote" id="pvNote">Click a roll to see the computer’s answer on the board.</p>` : '') : '') +
+      rankTable(an, 3, false) + `<p class="nums">−${dm.toFixed(1)}% match winning chances.${gammonNote(true)}</p>`;
+  }
+  const sl = shotsLine(an);
+  return rankTable(an, 5, true) + `<p class="nums">${sl ? sl + '.' : ''}${gammonNote(true)}</p>`;
+}
+function explainTitle(sev, loss, dm) {
+  const lv = xLevel(), w = sev === 'blunder' ? 'Blunder' : 'Inaccuracy';
+  if (lv === 'hard') return `${w}: −${loss.toFixed(3)}`;
+  if (lv === 'perfect') return `${w} −${loss.toFixed(3)} (−${dm.toFixed(1)}% MWC)`;
+  return sev === 'blunder' ? 'That was a blunder' : 'That was an inaccuracy';
+}
+function showBestLabel() { const lv = xLevel(); return lv === 'easy' ? 'Show better play' : lv === 'perfect' ? 'Show best' : 'Show stronger play'; }
+/* the coach panel's short version */
+function explainShort(x, an, um, bm, loss, dm) {
+  const lv = xLevel();
+  if (lv === 'easy') return `<p>You played <span class="mv">${esc(um)}</span>. Better was <span class="mv">${esc(bm)}</span>.</p><p>${plainReason(x, an)}</p><p class="nums">${plainNums(an.user, an.best)}</p>`;
+  if (lv === 'medium') return `<p>You played <span class="mv">${esc(um)}</span>. Stronger is <span class="mv">${esc(bm)}</span>.</p><p>${firstReason(x)}</p><p class="nums">Costs ${dm.toFixed(1)} points of match winning chances.</p>`;
+  const sl = lv === 'hard' ? terseLines(x, an, false)[0] : shotsLine(an);
+  return `<p><span class="mv">${esc(um)}</span> −${loss.toFixed(3)} (−${dm.toFixed(1)}% MWC). Best: <span class="mv">${esc(bm)}</span>.</p>` + (sl ? `<p class="nums">${sl}</p>` : '');
+}
+async function blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) {
+  const b = an.best;
+  for (;;) {
+    const SB = showBestLabel();
+    const html = explainBody(reasons, an, um, bm, loss, dm, true) +
+      `<div class="peekbar"><span id="peekText"></span><button type="button" class="linkbtn" data-unpeek>Back to the explanation</button></div>`;
     const clearChips = () => { $('dialog').querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false')); const n = $('pvNote'); if (n) n.textContent = 'Click a roll to see the computer’s answer on the board.'; };
-    const pv = dialog({ board: true, cls: sev, title: sev === 'blunder' ? 'That was a blunder' : 'That was an inaccuracy', html,
-      buttons: [{ label: 'Show stronger play', action: el => { const showingBest = S.preview && S.preview.side === 0; clearChips(); if (showingBest) { S.preview = null; el.textContent = 'Show stronger play'; } else { S.preview = { P: ts.start.slice(), steps: b.steps, side: 0, label: `Showing the stronger play: ${bm}` }; el.textContent = 'Show my play'; } render(); } }, { label: 'Take back', value: 'back' }, { label: 'Continue', value: 'go', primary: true }] });
-    wireRollChips(an, 'Show stronger play');
+    const pv = dialog({ board: true, cls: sev + ' lv-' + xLevel(), title: explainTitle(sev, loss, dm), html,
+      buttons: [{ label: SB, action: el => { const showingBest = S.preview && S.preview.side === 0; clearChips(); if (showingBest) { S.preview = null; el.textContent = SB; } else { S.preview = { P: ts.start.slice(), steps: b.steps, side: 0, label: `Showing the stronger play: ${bm}` }; el.textContent = 'Show my play'; } render(); } }, { label: 'Take back', value: 'back' }, { label: 'Continue', value: 'go', primary: true }] });
+    wireRollChips(an, SB);
     const chipClick = $('dialog').onclick;
     $('dialog').onclick = e => {
-      if (e.target.closest && e.target.closest('[data-unpeek]')) { S.preview = null; clearChips(); const tb = $('dialog').querySelector('.acts button'); if (tb) tb.textContent = 'Show stronger play'; render(); return; }
+      if (e.target.closest && e.target.closest('[data-unpeek]')) { S.preview = null; clearChips(); const tb = $('dialog').querySelector('.acts button'); if (tb) tb.textContent = SB; render(); return; }
       if (chipClick) chipClick(e);
     };
     const v = await pv;
@@ -1326,6 +1429,27 @@ function scoreLine(ctx, side) {
 function markOf(level) { return level === 'blunder' ? ['??', 'bad', 'Blunder'] : level === 'inaccuracy' ? ['?', 'warn', 'Inaccuracy'] : null; }
 function levelOf(loss, lo) { return loss >= BLUNDER() ? 'blunder' : loss >= lo * strict() ? 'inaccuracy' : 'good'; }
 function cubeLoss(margin, ca) { return Math.abs(margin) * (ca.WT - ca.LT) * ca.scale; }
+/* A cube mistake explained at the current level: Beginner in plain words, Expert in numbers (match winning chances of
+   each choice), the other levels with `text`. kind: cash, free, window (a missed double), toogood, early (a wrong
+   double), take, pass (a wrong take or pass; then ca is from the computer's side, as the doubler). */
+function inTen(p) { const k = Math.round(p * 10); return k < 1 ? 'less than 1 game in 10' : k === 1 ? 'about 1 game in 10' : `about ${k} games in 10`; }
+function cubeText(kind, ca, text, c = S.g.cube) {   // c: the cube before the double
+  const lv = xLevel();
+  if (lv === 'perfect') {
+    if (kind === 'take' || kind === 'pass') return `Take ${pct(1 - ca.DT)} · pass ${pct(1 - ca.DP)} (your match winning chances). You win ${pct(ca.pT)}, need ${pct(ca.tp)}; gammon losses ${pct(ca.gD)}.`;
+    return `No double ${pct(ca.ND)} · double/take ${pct(ca.DT)} · double/pass ${pct(ca.DP)} (match winning chances). Wins ${pct(ca.pD)}, gammons ${pct(ca.gD)}; take point ${pct(ca.tp)}.`;
+  }
+  if (lv !== 'easy') return text;
+  return {
+    cash: `You were so far ahead that the computer would have had to give up the game if you had doubled: it wins only ${inTen(ca.pT)} from here. By rolling on, you give it a chance to get back into the game.`,
+    free: `Doubling can’t hurt you here: the computer needs only ${plural(away(1), 'point')} to win the match, so a bigger cube costs you nothing.`,
+    window: `You were well ahead: you win ${inTen(ca.pD)} from here. Doubling now makes the computer play on for twice the points while you are the favourite.`,
+    toogood: `You are so far ahead that you may well win a gammon (double points). If you double, the computer just gives up and you get only ${plural(c, 'point')}. Play on instead.`,
+    early: `${ca.pD >= 0.5 ? `You are ahead, but not by enough to double yet: you win ${inTen(ca.pD)}.` : `You aren’t ahead: you win only ${inTen(ca.pD)} from here.`} The computer will happily take, and then it holds the cube and can double you back later.`,
+    take: `The computer was too far ahead: you win only ${inTen(ca.pT)} from here. Giving up costs ${plural(c, 'point')}; playing on risks ${2 * c} or more.`,
+    pass: `You still win ${inTen(ca.pT)} from here, which is enough to play on. Passing gives away ${plural(c, 'point')} for certain.`,
+  }[kind] || text;
+}
 async function cubeFeedback(sev, title, text, buttons) {
   addStat(sev.loss, sev.level);
   coach(sev.level, title, `<p>${text}</p>`);
@@ -1343,16 +1467,16 @@ async function coachNoDouble() {
   const you = pct(ca.pD), cpu = pct(ca.pT), tp = pct(ca.tp);
   if (ca.reason === 'cash') {
     loss = 0.5 * cubeLoss(ca.tp - ca.pT, ca); level = levelOf(loss, 0.04);
-    text = `You were strong enough to double the computer out. You win ${you} of the time${ctx.myAway > ctx.cube ? ` (gammons ${pct(ca.gD)})` : ''}; the computer has only ${cpu} and needs at least ${tp} to take. Rolling on risks losing your market: one good roll for the computer and your sure point is gone. ${scoreLine(ctx, 0)}`;
+    text = cubeText('cash', ca, `You were strong enough to double the computer out. You win ${you} of the time${ctx.myAway > ctx.cube ? ` (gammons ${pct(ca.gD)})` : ''}; the computer has only ${cpu} and needs at least ${tp} to take. Rolling on risks losing your market: one good roll for the computer and your sure point is gone. ${scoreLine(ctx, 0)}`);
   } else if (ca.reason === 'free') {
     loss = 0.05; level = levelOf(loss, 0.04);   // an inaccuracy for Expert; lower levels aren't flagged
-    text = S.match.crawfordDone && away(1) === 1
+    text = cubeText('free', ca, S.match.crawfordDone && away(1) === 1
       ? 'After the Crawford game, the player who is behind should double at the first chance. The computer needs only one point, so a bigger cube can’t hurt you, and doubling early stops it from choosing its moment to pass.'
-      : `Doubling costs you nothing here: the computer needs only ${away(1)} point${away(1) === 1 ? '' : 's'}, so losing a doubled game is no worse than losing this one.`;
+      : `Doubling costs you nothing here: the computer needs only ${away(1)} point${away(1) === 1 ? '' : 's'}, so losing a doubled game is no worse than losing this one.`);
   } else {
     if (ca.tp + ca.gap - ca.pT < 0.03) return null;
     loss = 0.03; level = levelOf(loss, 0.03);   // Expert only
-    text = `This was a good moment to double. You win ${you} of the time and the computer still has a take (it has ${cpu}, needs ${tp}). Doubling now makes it play on for higher stakes while you are the favourite. ${scoreLine(ctx, 0)}`;
+    text = cubeText('window', ca, `This was a good moment to double. You win ${you} of the time and the computer still has a take (it has ${cpu}, needs ${tp}). Doubling now makes it play on for higher stakes while you are the favourite. ${scoreLine(ctx, 0)}`);
   }
   if (level === 'good') return null;
   S.g.missedAck = ack;
@@ -1377,11 +1501,11 @@ async function onDouble() {
   } else if (ca.reason === 'toogood') {
     loss = Math.max(0, (ca.ND - ca.DP) * ca.scale); level = levelOf(loss, 0.03);
     title = 'Too good to double';
-    text = `You win a gammon ${pct(ca.gD)} of the time. Playing on is worth more than cashing now: if the computer passes you collect only ${g.cube} point${g.cube > 1 ? 's' : ''}. ${scoreLine(ctx, 0)}`;
+    text = cubeText('toogood', ca, `You win a gammon ${pct(ca.gD)} of the time. Playing on is worth more than cashing now: if the computer passes you collect only ${g.cube} point${g.cube > 1 ? 's' : ''}. ${scoreLine(ctx, 0)}`);
   } else {
     loss = Math.max(0.01, 0.5 * cubeLoss(ca.pT - (ca.tp + ca.gap), ca)); level = levelOf(loss, 0.04);
     title = 'Double too early';
-    text = `You win ${you} of the time, not enough to double yet. The computer has an easy take (it has ${cpu}, needs only ${tp}) and then owns the cube, so it can redouble if the game turns. ${scoreLine(ctx, 0)}`;
+    text = cubeText('early', ca, `You win ${you} of the time, not enough to double yet. The computer has an easy take (it has ${cpu}, needs only ${tp}) and then owns the cube, so it can redouble if the game turns. ${scoreLine(ctx, 0)}`);
   }
   if (level === 'good') { addStat(0, 'good'); coach('good', title, `<p>${text}</p>`); }
   else {
@@ -1433,12 +1557,14 @@ async function humanRespondToDouble() {
     else {
       level = levelOf(loss, 0.03); title = level === 'good' ? 'Close take' : 'Wrong take';
       const gRate = ca.gTt / Math.max(1e-6, 1 - ca.pT);
-      text = `You took with ${you} winning chances, but at this score a take needs at least ${tp}.${gRate > 0.2 && away(1) > 2 * c ? ` the computer also wins a gammon ${pct(ca.gTt)} of the time, which would now cost you ${4 * c} points.` : ''} Passing loses ${c} point${c > 1 ? 's' : ''}; taking risks ${2 * c} or more. ${scoreLine(ctx0, 0)}`;
+      text = `You took with ${you} winning chances, but at this score a take needs at least ${tp}.${gRate > 0.2 && away(1) > 2 * c ? ` The computer also wins a gammon ${pct(ca.gTt)} of the time, which would now cost you ${4 * c} points.` : ''} Passing loses ${c} point${c > 1 ? 's' : ''}; taking risks ${2 * c} or more. ${scoreLine(ctx0, 0)}`;
+      if (level !== 'good') text = cubeText('take', ca, text, c);
     }
   } else if (m <= 0) { title = 'Good pass'; text = `You win only ${you} of the time and would need ${tp} to take.`; }
   else {
     level = levelOf(loss, 0.03); title = level === 'good' ? 'Close pass' : 'Wrong pass';
     text = `You passed with ${you} winning chances, but at this score you need only ${tp} to take. Passing gives away ${c} point${c > 1 ? 's' : ''} for certain; taking keeps you in a game you win often enough, and you would own the cube. ${scoreLine(ctx0, 0)}`;
+    if (level !== 'good') text = cubeText('pass', ca, text, c);
   }
   setLogText(li, v === 'take' ? 'take' : 'pass', markOf(level));
   if (level === 'good') { addStat(0, 'good'); coach('good', title, `<p>${text}</p>`); commit(); }
@@ -1601,6 +1727,68 @@ function setLogText(li, text, mark) {
 function popLog() { const l = $('log').lastElementChild; if (l && l.dataset.cube) l.remove(); }
 function scrollLog() { const l = $('log'); l.scrollTop = 0; }
 
+/* ---------- looking back at one of your moves ----------
+   Each of your moves that the coach rated keeps, on its row in the move list, the position before it, the dice, the
+   play and the match context (data-*, so it survives a reload with the saved log). Clicking the row shows that position
+   with its dice on the board and the coach's verdict below it, at the current level; the game itself doesn't change. */
+function keepForReview(li, ts, after) {
+  if (!li) return;
+  Object.assign(li.dataset, { pos: Array.from(ts.start).join(','), after: Array.from(after).join(','), dice: ts.dice.join(','), ctx: JSON.stringify(ctxFor(0)) });
+  li.classList.add('review'); li.tabIndex = 0; li.setAttribute('role', 'button');
+  li.title = 'Look at this position again, with the coach';
+}
+function reviewBlocked() {
+  const g = S.g;
+  if (S.practice) return 'Leave practice first.';
+  if (dlgOpen || S.preview || TOUR.open) return 'Close the open panel first.';
+  if (!g || S.busy) return 'Wait for the computer to finish its turn.';
+  if (g.phase === 'move' && S.ts && S.ts.played.length) return 'Finish or undo your move first.';
+  if (!['opening', 'preroll', 'move', 'over'].includes(g.phase)) return 'Wait for the computer to finish its turn.';
+  return '';
+}
+async function reviewMove(li) {
+  const why = reviewBlocked(); if (why) { toast(why); return; }
+  closeDrawer();
+  const start = Int8Array.from(li.dataset.pos.split(',').map(Number)), dice = li.dataset.dice.split(',').map(Number), ctx = JSON.parse(li.dataset.ctx);
+  const ep = EPOCH; S.busy = true; updateUI(); status('Looking at that move…'); await nextFrame();
+  const an = await Calc.call('analyzePlay', [start, dice[0], dice[1], ctx, E.key(Int8Array.from(li.dataset.after.split(',').map(Number)))]);
+  if (ep !== EPOCH) return;
+  S.busy = false; status('');
+  if (!an || an.forced || !an.user) { updateUI(); toast('Nothing to look at for that move.'); return; }
+  const base = { P: start, steps: [], side: 0, dice };
+  const um = E.fmtMove(an.user.steps), bm = E.fmtMove(an.best.steps), loss = Math.max(0, an.loss), sev = severity(loss);
+  const dm = (an.best.mwc2 - an.user.mwc2) * 100, SB = showBestLabel();
+  let html, title;
+  if (sev === 'best' || sev === 'good') {
+    title = sev === 'best' ? 'Best move' : 'Good move';
+    html = `<p>You rolled ${dice.join('-')} and played <span class="mv">${esc(um)}</span>. ${sev === 'best' ? 'That is the strongest play.' : `The engine prefers <span class="mv">${esc(bm)}</span>${xLevel() === 'easy' ? ', but yours is fine' : ` (${loss.toFixed(3)} better)`}.`}</p>`;
+  } else {
+    title = explainTitle(sev, loss, dm);
+    html = `<p class="nums">You rolled ${dice.join('-')}.</p>` + explainBody(buildExplanation(an, { start }), an, um, bm, loss, dm, true);
+  }
+  li.classList.add('on'); S.preview = base; render(); updateUI();
+  const mine = { P: start, steps: an.user.steps, side: 0, dice }, best = { P: start, steps: an.best.steps, side: 0, dice };
+  const toggle = (which, label, other) => ({ label, action: el => {
+    $('dialog').querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false'));
+    const on = S.preview && S.preview.steps === which.steps;
+    S.preview = on ? base : which; el.textContent = on ? label : 'Hide it';
+    const o = [...$('dialog').querySelectorAll('.acts button')].find(b => b !== el && b.textContent === 'Hide it'); if (o) o.textContent = other;
+    render(); } });
+  const buttons = [toggle(mine, 'Show my play', SB)];
+  if (sev !== 'best') buttons.push(toggle(best, SB, 'Show my play'));
+  buttons.push({ label: 'Back to the game', value: 'back', primary: true, esc: true });
+  const pv = dialog({ inline: true, cls: (sev === 'best' || sev === 'good' ? 'good' : sev) + ' lv-' + xLevel() + ' review', title, html, buttons });
+  if (sev !== 'best' && sev !== 'good') {
+    wireRollChips(an, 'Show my play', base);
+    const chip = $('dialog').onclick;   // a pressed roll replaces a shown play: both buttons read "Show" again
+    $('dialog').onclick = e => { chip(e); if (e.target.closest && e.target.closest('.rollchip')) { const bs = $('dialog').querySelectorAll('.acts button'); if (bs[1] && bs[1].textContent === 'Hide it') bs[1].textContent = SB; } };
+  }
+  try { await pv; } finally {
+    $('dialog').onclick = null; li.classList.remove('on');
+    if (ep === EPOCH) { S.preview = null; render(); updateUI(); }
+  }
+}
+
 /* ---------- hint ---------- */
 async function onHint() {
   const ts = S.ts; if (!ts || S.busy || S.g.phase !== 'move' || S.practice) return;
@@ -1638,15 +1826,15 @@ async function boardQuestion(o) {
   };
   try { return await p; } finally { $('dialog').onclick = null; S.peek = false; }
 }
-function dialog0({ title, html, buttons, cls, noEsc, inline, board, brief }) {   // brief: an inline panel as tall as its text, the board keeps its size
+function dialog0({ title, html, buttons, cls, noEsc, inline, board }) {
   return new Promise(res => {
     const ov = $('overlay'), d = $('dialog'), bmod = $('boardModal');
-    d.className = 'dialog ' + (cls || '') + (board ? ' onboard' : inline ? ' inline' + (brief ? ' brief' : '') : '');
+    d.className = 'dialog ' + (cls || '') + (board ? ' onboard' : inline ? ' inline' : '');
     d.style.maxHeight = '';
     const ctl = $('controls');
     const close = () => { dlgOpen = false; dlgResolve = null; if (board) { d.hidden = true; bmod.hidden = true; bmod.classList.remove('peek'); } else if (inline) { d.hidden = true; ctl.hidden = false; unread(); } else ov.hidden = true; };
     if (board) bmod.appendChild(d);
-    else if (inline) { ctl.parentNode.insertBefore(d, ctl); ctl.hidden = true; if (!brief) ctl.parentNode.classList.add('reading'); } else ov.appendChild(d);
+    else if (inline) { ctl.parentNode.insertBefore(d, ctl); ctl.hidden = true; ctl.parentNode.classList.add('reading'); } else ov.appendChild(d);
     d.hidden = false;
     d.innerHTML = `<h2 id="dlgTitle">${esc(title)}</h2>${html}<div class="acts"></div>`;
     const acts = d.querySelector('.acts');
@@ -1880,11 +2068,22 @@ function confirmBox(title, text, okLabel, cancelLabel) {
     ov.hidden = false; box.querySelector('.primary').focus({ preventScroll: true });
   });
 }
+/* a match has started once its first roll is made (or a game is scored); practice pauses a match */
+function matchInProgress() { return S.practice || S.match.score[0] + S.match.score[1] > 0 || (S.g && S.g.phase !== 'opening'); }
+const DISCARD = () => S.practice ? 'This ends practice and discards your paused match and its stats. Your saved practice positions are kept.' : 'The current match and its stats will be discarded.';
 async function confirmNew() {
   if (cfOpen) return;
-  const inProgress = S.practice || S.match.score[0] + S.match.score[1] > 0 || (S.g && S.g.phase !== 'opening');
-  if (inProgress && !(await confirmBox('Start a new match?', S.practice ? 'This ends practice and discards your paused match and its stats. Your saved practice positions are kept.' : 'The current match and its stats will be discarded.', 'Start new match', 'Keep playing'))) return;
+  if (matchInProgress() && !(await confirmBox('Start a new match?', DISCARD(), 'Start new match', 'Keep playing'))) return;
   newMatch();
+}
+/* The level can't change during a match: choosing another one asks to start a new match at it. Before the first roll
+   of a match nothing has happened yet, so the level just changes. */
+async function changeLevel(v) {
+  if (cfOpen || v === ST.level) return;
+  if (!levelOpen(v) || !matchInProgress()) return setLevel(v);
+  showLocks();   // the control keeps showing the current level while the question is open
+  if (!(await confirmBox(`Start a new match at ${LEVEL_NAMES[v]}?`, `The level can’t change during a match. ${DISCARD()}`, 'Start new match', 'Keep playing'))) return;
+  setLevel(v); newMatch();
 }
 
 /* ---------- first visit: a tour of the screen, then (if wanted) the rules ---------- */
@@ -2182,11 +2381,14 @@ function init() {
   svg.addEventListener('contextmenu', e => e.preventDefault());   // right-click moves by the lower die
   $('bRoll').onclick = onRoll;
   rollDice();
-  $('bSkip').onclick = () => { const b = document.querySelector('#dock .dialog.inline .acts .btn.primary'); if (S.noMove && b) b.click(); };
+  $('bSkip').onclick = () => { if (S.noMove && S.skipTurn) S.skipTurn(); };
   $('bDouble').onclick = onDouble;
   $('btnUndo').onclick = onUndo;
   $('btnDone').onclick = () => { if (S.ts && S.ts.played.length === S.ts.maxUsed && !S.busy) finishHumanMove(false); };
   $('btnHint').onclick = onHint;
+  // your rated moves in the move list: click (or Enter) to look at that position again with the coach
+  $('log').addEventListener('click', e => { const li = e.target.closest && e.target.closest('li.review'); if (li) reviewMove(li); });
+  $('log').addEventListener('keydown', e => { const li = (e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('li.review'); if (li) { e.preventDefault(); reviewMove(li); } });
   $('btnNew').onclick = confirmNew;
   $('btnResign').onclick = onResign;
   $('btnPractice').onclick = togglePractice;
@@ -2198,7 +2400,7 @@ function init() {
   document.addEventListener('fullscreenchange', updateFullBtn); document.addEventListener('webkitfullscreenchange', updateFullBtn);
   updateFullBtn();
   document.querySelectorAll('input[name=lvl]').forEach(r => {
-    r.onchange = () => setLevel(r.value);
+    r.onchange = () => changeLevel(r.value);
     r.closest('label').addEventListener('click', e => { if (r.disabled) { e.preventDefault(); toast(`${LEVEL_NAMES[r.value]}: ${lockNote(r.value)}`); } });
   });
   if (!levelOpen(ST.level)) ST.level = LEVEL_ORDER[ST.unlocked];
@@ -2209,6 +2411,8 @@ function init() {
     if (cfOpen) { if (e.key === 'Escape') cfOpen(); return; }
     if (dlgOpen) { if (e.key === 'Escape' && dlgResolve) dlgResolve(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); toggleFull(); return; }
+    // you can't move: Space, Enter or Escape skips the turn, whatever button has the focus
+    if (S.noMove && S.skipTurn && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') && !(e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); S.skipTurn(); return; }
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'BUTTON')) return;
     const g = S.g; if (!g) return;
     if (e.key === ' ' || e.key === 'Enter') {
@@ -2226,5 +2430,5 @@ function init() {
   if (first) setTimeout(() => startTour(true), 300);
 }
 init();
-window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove };
+window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove, finishHumanMove };
 })();
