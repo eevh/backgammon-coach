@@ -304,6 +304,10 @@ Coach and ratings
   dice. It waits for the "Skip turn" button on the board, just below the dice so they stay readable, styled like the
   Roll button and not focused (a focus ring made it look different); Space, Enter or Escape skip too, whatever button
   has the focus. The turn doesn't pass by itself.
+- Closed out (a checker on the bar, the computer holding all six home points; since 11 December 2026,
+  `closedOut`/`skipClosedOut` in ui.js): no roll is asked for. Skip turn takes the Roll button's place and size,
+  there's no Double, and the status line says the home board is closed. Skipping rolls the dice unseen, so the move
+  list still shows the roll with "cannot move". Space, Enter or Escape skip too. Not in practice.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
 - Statistics summary only at the end of the match, not after each game.
 

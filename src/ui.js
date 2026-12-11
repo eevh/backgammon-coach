@@ -624,7 +624,8 @@ function updateUI() {
   const ph = g.phase, ts = S.ts;
   const show = (id, v) => { $(id).hidden = !v; };
   // Double: the cube itself, when you may double; a button laid over it that says "Double" on hover
-  const dbl = ph === 'preroll' && canDouble(0) && !S.busy && !S.preview;
+  const shut = closedOutNow();
+  const dbl = ph === 'preroll' && canDouble(0) && !S.busy && !S.preview && !shut;
   show('bDouble', dbl);
   if (dbl) {
     const b = $('bDouble'), y = g.owner === -1 ? G.mid - 26 : G.bot - 58;
@@ -636,10 +637,12 @@ function updateUI() {
   const complete = ts && ts.played.length === ts.maxUsed;
   show('btnDone', ph === 'move' && (!ST.autoDone || complete)); $('btnDone').disabled = !complete || S.busy;
   // the same Roll, large, in the middle of the right half of the board where your dice land; Skip turn over the dice
-  show('bRoll', (ph === 'opening' || ph === 'preroll') && !S.busy && !S.preview);
-  show('bSkip', !!S.noMove && ph === 'move');
+  show('bRoll', (ph === 'opening' || ph === 'preroll') && !S.busy && !S.preview && !shut);
+  show('bSkip', (!!S.noMove && ph === 'move') || shut);
+  $('bSkip').classList.toggle('alone', shut);   // no dice of yours on the board: it takes Roll's place
   if (Date.now() < statusLock) return;
   if (ph === 'opening') status('Roll to see who goes first.');
+  else if (shut) status(`<b>You can’t move.</b> The computer has closed its home board, so your checker${S.g.P[25] > 1 ? 's' : ''} on the bar can’t come in. Skip your turn until it opens a point.`);
   else if (ph === 'preroll') status(canDouble(0) ? 'Your turn. Roll the dice, or offer a double first.' : 'Your turn. Roll the dice.');
   else if (ph === 'move' && S.noMove) status(`<b>You can’t move.</b> ${S.noMove}`);
   else if (ph === 'move' && ts) {
@@ -666,10 +669,23 @@ function cubeEval(P, ctx) {
   S.cubePre = { k, p };
   return p;
 }
+/* Closed out: you have a checker on the bar and the computer holds all six points of its home board, so no roll can
+   bring it in. Skip turn takes Roll's place; the dice are still rolled (unseen) for the move list. */
+function closedOut(P) { if (!P[25]) return false; for (let j = 1; j <= 6; j++) if (P[26 + j] < 2) return false; return true; }
+function closedOutNow() { const g = S.g; return !!g && g.phase === 'preroll' && !S.practice && !S.busy && !S.preview && closedOut(g.P); }
+async function skipClosedOut() {
+  const g = S.g; if (!closedOutNow()) return;
+  S.busy = true; S.lastCpu = null;
+  const a = rollDie(), b = rollDie();
+  log(0, [a, b], 'cannot move');
+  S.busy = false; g.phase = 'cpu'; S.ts = null; coachReset();
+  cpuTurn();
+}
 async function onRoll() {
   const g = S.g; if (!g || S.busy || S.preview) return;
   if (g.phase === 'opening') return openingRoll();
   if (g.phase !== 'preroll') return;
+  if (closedOut(g.P) && !S.practice) return skipClosedOut();
   S.busy = true; updateUI();
   if (canDouble(0)) {
     const r = await coachNoDouble();
@@ -1660,8 +1676,9 @@ async function cpuPlay(dice) {
   await sleep(moveDur() ? 90 : 125);   // after the last checker lands (and its 70 ms), your Roll appears: ~160 ms
   S.busy = false;
   beginHumanTurn();
-  if (m.steps.length) status(`The computer played <b>${E.fmtMove(m.steps)}</b>. Your turn.`, 3500);
+  if (m.steps.length && !closedOutNow()) status(`The computer played <b>${E.fmtMove(m.steps)}</b>. Your turn.`, 3500);
   updateUI();
+  if (m.steps.length && closedOutNow()) $('status').insertAdjacentHTML('afterbegin', `The computer played <b>${E.fmtMove(m.steps)}</b>. `);
 }
 
 /* ---------- game end ---------- */
@@ -2381,7 +2398,7 @@ function init() {
   svg.addEventListener('contextmenu', e => e.preventDefault());   // right-click moves by the lower die
   $('bRoll').onclick = onRoll;
   rollDice();
-  $('bSkip').onclick = () => { if (S.noMove && S.skipTurn) S.skipTurn(); };
+  $('bSkip').onclick = () => { if (S.noMove && S.skipTurn) S.skipTurn(); else skipClosedOut(); };
   $('bDouble').onclick = onDouble;
   $('btnUndo').onclick = onUndo;
   $('btnDone').onclick = () => { if (S.ts && S.ts.played.length === S.ts.maxUsed && !S.busy) finishHumanMove(false); };
@@ -2412,7 +2429,7 @@ function init() {
     if (dlgOpen) { if (e.key === 'Escape' && dlgResolve) dlgResolve(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); toggleFull(); return; }
     // you can't move: Space, Enter or Escape skips the turn, whatever button has the focus
-    if (S.noMove && S.skipTurn && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') && !(e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); S.skipTurn(); return; }
+    if ((S.noMove && S.skipTurn || closedOutNow()) && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') && !(e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); if (S.noMove) S.skipTurn(); else skipClosedOut(); return; }
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'BUTTON')) return;
     const g = S.g; if (!g) return;
     if (e.key === ' ' || e.key === 'Enter') {
@@ -2430,5 +2447,5 @@ function init() {
   if (first) setTimeout(() => startTour(true), 300);
 }
 init();
-window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove, finishHumanMove };
+window.__bg = { PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove, finishHumanMove, render };
 })();
