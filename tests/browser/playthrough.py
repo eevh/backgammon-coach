@@ -10,7 +10,7 @@ Setup once:  pip install playwright && python -m playwright install chromium
 Run:         python tests/browser/playthrough.py                 (desktop, phone portrait, phone landscape)
              python tests/browser/playthrough.py --steps 1500 --level perfect --only desktop
 """
-import argparse, pathlib, random, subprocess, sys
+import argparse, pathlib, random, re, subprocess, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -477,6 +477,49 @@ def level_change_check():
     return not errors
 
 
+def closed_out_check(name, opts):
+    """On the bar against a closed board: no Roll, no Double, only Skip turn in Roll's place. Skipping rolls unseen
+    dice for the move list ('cannot move') and hands the turn to the computer; Space skips too."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off' })); }")
+        page.reload(); page.wait_for_timeout(300)
+        setup = """() => { const B = window.__bg, S = B.S, P = new Int8Array(52); P[25] = 1; P[6] = 5; P[8] = 3; P[13] = 4; P[24] = 2;
+            for (let j = 1; j <= 6; j++) P[26 + j] = 2; P[26 + 13] = 3;
+            S.g.P = P; S.g.opening = null; S.g.turn = 0; S.g.phase = 'preroll'; S.g.cube = 2; S.g.owner = 0; S.busy = false; B.render(); B.updateUI(); }"""   # you own the cube: the computer can't double
+        for how in ('click', 'space'):
+            if how == 'space': page.wait_for_timeout(3600)   # the computer's "Your turn" status holds for 3.5 s
+            page.evaluate(setup); page.wait_for_timeout(200)
+            rows = page.evaluate("document.getElementById('log').children.length")
+            if page.is_visible('#bRoll'): errors.append(f'{how}: Roll shown while closed out')
+            if page.is_visible('#bDouble'): errors.append(f'{how}: Double shown while closed out')
+            if not page.is_visible('#bSkip'): errors.append(f'{how}: no Skip turn while closed out'); break
+            st = page.inner_text('#status')
+            if 'You can’t move.' not in st or 'closed' not in st: errors.append(f'{how}: status {st!r}')
+            sk, rl = page.evaluate("""() => { const r = e => e.getBoundingClientRect(), s = r(document.getElementById('bSkip'));
+                const b = r(document.querySelector('#board svg') || document.getElementById('board')); return [[s.x + s.width / 2, s.y + s.height / 2], [b.x + b.width * 0.75, b.y + b.height / 2]]; }""")
+            if abs(sk[1] - rl[1]) > 12: errors.append(f'{how}: Skip turn not in the middle of the board ({sk} vs {rl})')
+            if how == 'click': page.click('#bSkip')
+            else: page.focus('#btnNew'); page.keyboard.press(' ')
+            page.wait_for_timeout(300)
+            if page.is_visible('#cfOverlay'): errors.append(f'{how}: Space pressed the focused button')
+            row = page.evaluate("(() => { const l = document.querySelector('#log li.me'); return l ? l.textContent : ''; })()")
+            if page.evaluate("document.getElementById('log').children.length") <= rows or 'cannot move' not in row or not re.search(r'[1-6]-[1-6]', row):
+                errors.append(f'{how}: no "cannot move" row with dice in the move list ({row!r})')
+            if page.evaluate("window.__bg.S.g.phase") == 'preroll' and page.evaluate("window.__bg.S.g.turn") == 0 and page.is_visible('#bSkip'):
+                errors.append(f'{how}: the turn did not pass to the computer')
+            try: page.wait_for_function("() => !window.__bg.S.busy && window.__bg.S.g.phase !== 'cpu'", timeout=30000)
+            except Exception: errors.append(f"{how}: the computer's turn did not end: {page.evaluate('[window.__bg.S.g.phase, window.__bg.S.busy]')}, {page.inner_text('#status')!r}, dialog {page.inner_text('#boardModal') if page.is_visible('#boardModal') else ''!r}"); break
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: closed out: Skip turn in Roll's place, the dice rolled unseen for the move list")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 def level_check():
     """The level buttons read Beginner to Expert, and the coach rates moves more leniently at lower levels."""
     errors = []
@@ -811,6 +854,7 @@ if __name__ == '__main__':
     results += [no_move_check(n, VIEWPORTS[n]) for n in names]
     results += [double_button_check(n, VIEWPORTS[n]) for n in names]
     results += [review_check(n, VIEWPORTS[n]) for n in names]
+    results += [closed_out_check(n, VIEWPORTS[n]) for n in names]
     if 'desktop' in names: results.append(level_offer_check())
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)

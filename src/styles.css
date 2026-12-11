@@ -430,6 +430,7 @@ table.rank tr.you td{color:var(--bad)}
 @keyframes rollIn{from{transform:translate(-50%,-50%) scale(.6);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
 @media (prefers-reduced-motion: reduce){#bRoll,#bRoll:not([hidden]){animation:none!important;transition:none}}
 .btn#bSkip{min-width:0;max-width:none;white-space:nowrap;padding:.45em 1.2em;font-size:clamp(13px,2.4cqw,20px);top:55.5%;transform:translate(-50%,0)}   /* top just below the dice */
+.btn#bSkip.alone{top:50%;transform:translate(-50%,-50%);font-size:clamp(15px,3.2cqw,26px)}   /* closed out: in Roll's place, Roll's size */
 .tour .hole .rating{left:50%;top:50%;cursor:default;font-size:clamp(11px,1.3vw,15px)}
 .tour.nohole .hole > *{display:none}
 .tour.nohole .hole{left:50%;top:50%;width:0;height:0;outline:none}
