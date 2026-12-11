@@ -1145,7 +1145,7 @@ function strongerToggle(start, steps) {
     const showing = S.preview && S.preview.side === 0;
     $('dialog').querySelectorAll('.rollchip').forEach(c => c.setAttribute('aria-pressed', 'false'));
     if (showing) { S.preview = null; el.textContent = 'Show stronger play'; } else { S.preview = { P: start.slice(), steps, side: 0 }; el.textContent = 'Show my play'; }
-    render();
+    render(); updateUI();
   } };
 }
 async function practiceCheckMove() {
@@ -1172,7 +1172,7 @@ async function practiceCheckMove() {
   const pv = dialog({ inline: true, cls, title, html, buttons });
   if (!ok) wireRollChips(an, 'Show stronger play');
   const v = await pv;
-  $('dialog').onclick = null; S.preview = null; render();
+  $('dialog').onclick = null; S.preview = null; render(); updateUI();
   if (v === 'stop') return exitPractice();
   if (v === 'retry') {
     g.P = ts.start.slice(); ts.rem = ts.dice[0] === ts.dice[1] ? [ts.dice[0], ts.dice[0], ts.dice[0], ts.dice[0]] : [ts.dice[0], ts.dice[1]];
@@ -1282,7 +1282,7 @@ function wireRollChips(an, toggleBtnLabel, base) {   // base: what the board sho
       S.preview = { P: an.user.pos.slice(), steps: r.steps, side: 1 };
       if (note) note.textContent = `Board: your play, then the computer’s best answer to ${rollLabel(r)}${r.steps.length ? ': ' + E.fmtMove(r.steps.map(([f, t, h, d]) => [f === 25 ? 25 : 25 - f, t === 0 ? 0 : 25 - t, h, d])) : ', which cannot move'}. Click the roll again to hide it.`;
     }
-    render();
+    render(); updateUI();
   };
 }
 /* ---------- explanations by level ----------
@@ -1404,11 +1404,11 @@ async function blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) {
     wireRollChips(an, SB);
     const chipClick = $('dialog').onclick;
     $('dialog').onclick = e => {
-      if (e.target.closest && e.target.closest('[data-unpeek]')) { S.preview = null; clearChips(); const tb = $('dialog').querySelector('.acts button'); if (tb) tb.textContent = SB; render(); return; }
+      if (e.target.closest && e.target.closest('[data-unpeek]')) { S.preview = null; clearChips(); const tb = $('dialog').querySelector('.acts button'); if (tb) tb.textContent = SB; render(); updateUI(); return; }
       if (chipClick) chipClick(e);
     };
     const v = await pv;
-    $('dialog').onclick = null; S.preview = null; render();
+    $('dialog').onclick = null; S.preview = null; render(); updateUI();
     if (v === 'show') {
       const v2 = await previewChoice(ts.start, b.steps, `Stronger play: ${bm}`,
         [{ label: 'Explain again', value: 'again' }, { label: 'Take back', value: 'back' }, { label: 'Continue', value: 'go', primary: true }]);
@@ -1423,9 +1423,9 @@ async function blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) {
 function previewChoice(P, steps, label, buttons) { return hold(previewChoice0(P, steps, label, buttons)); }
 function previewChoice0(P, steps, label, buttons) {
   return new Promise(res => {
-    S.preview = { P: P.slice(), steps, side: 0 }; render();
+    S.preview = { P: P.slice(), steps, side: 0 }; render(); updateUI();
     const bn = $('banner'); bn.innerHTML = `<p>${esc(label)}</p>`;
-    const done = v => { bn.hidden = true; $('controls').hidden = false; S.preview = null; render(); unread(); res(v); };
+    const done = v => { bn.hidden = true; $('controls').hidden = false; S.preview = null; render(); updateUI(); unread(); res(v); };   // updateUI: Roll comes back
     buttons.forEach(b => {
       const el = document.createElement('button'); el.className = 'btn' + (b.primary ? ' primary' : ''); el.textContent = b.label;
       el.onclick = () => done(b.value);
