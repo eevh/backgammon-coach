@@ -89,7 +89,7 @@ def run(name, opts, steps, level, seed):
                     stats['layout_problems'].add(f'buttons of "{t}" off screen')
                 bt = s['btns']
                 # a reload must not undo a decision: the computer's double is asked again, a rated move stays rated
-                if (t.startswith('The computer doubles') or t == 'That was a blunder') and rng.random() < 0.3:
+                if (t.startswith('The computer doubles') or t == 'That was a blunder' or t.startswith('Blunder')) and rng.random() < 0.3:
                     before = page.evaluate(SNAP)
                     page.reload()
                     page.wait_for_function("() => window.__bg && window.__bg.S.g && (!window.__bg.S.busy || document.getElementById('dialog').offsetParent)")
@@ -120,6 +120,9 @@ def run(name, opts, steps, level, seed):
                 continue
             if s['banner']:
                 page.locator('#banner button.primary').first.click(); continue
+            if page.is_visible('#bSkip'):   # you can't move: the status line says why, Skip turn is on the board
+                stats['panels']['You can’t move'] = stats['panels'].get('You can’t move', 0) + 1
+                page.wait_for_timeout(rng.choice([0, 300])); page.click('#bSkip'); page.wait_for_timeout(40); continue
             if s['busy']:
                 page.wait_for_timeout(30); continue
             if s['ph'] in ('preroll', 'move') and rng.random() < 0.03:   # reload: the match must carry on where it was
@@ -323,6 +326,157 @@ def resign_offer_check():
     return not errors
 
 
+def explanation_levels_check():
+    """The coach explains the same blunder differently per level: Beginner in plain words with a tip, Intermediate with
+    what the computer can do next and the win and gammon chances, Advanced with shot counts and the top 3 plays, Expert
+    with numbers only. Cube mistakes too: Beginner in games out of 10, Expert in match winning chances per choice."""
+    errors = []
+    blunder = """() => { const B = window.__bg, S = B.S, E = B.E, P = new Int8Array(52);
+        const me = {24: 2, 13: 4, 8: 3, 6: 5, 1: 1}, cpu = {24: 1, 23: 1, 13: 5, 8: 3, 6: 5};
+        for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
+        S.g.P = P; S.g.opening = null; S.g.dice = { side: 0, vals: [6, 4], used: [false, false] }; B.startHumanMove([6, 4]);
+        const c = S.ts.cands.find(c => E.fmtMove(c.steps) === '8/2* 8/4');   // leaves blots on 4 and 2: about 0.47 worse
+        S.g.P = Int8Array.from(c.pos); S.ts.played = c.steps.slice(); B.finishHumanMove(); }"""
+    want = {   # level: (title starts with, must contain, must not contain)
+        'easy': ('That was a blunder', ['.coachTip', 'Better was', 'Your chance to win this game'], ['table.rank', '.rollchip', 'equity']),
+        'medium': ('That was a blunder', ['What the computer can do next', '.cmp', '.rollchip', 'General principle', 'match winning chances'], ['table.rank', '.coachTip', 'equity']),
+        'hard': ('Blunder: −0.4', ['Return shots', 'table.rank', '.rollchip', 'best'], ['General principle', '.cmp', 'BG']),
+        'perfect': ('Blunder −0.4', ['table.rank', 'BG', 'MWC', 'Shots'], ['General principle', '.rollchip', 'What the computer']),
+    }
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for lvl, (title, has, hasnt) in want.items():
+            page = browser.new_page(**VIEWPORTS['desktop'])
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            page.goto(PAGE)
+            page.evaluate("([l]) => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3, level: l, alerts: 'all' })); }", [lvl])
+            page.reload(); page.wait_for_timeout(300)
+            page.evaluate(blunder)
+            try: page.wait_for_selector('#boardModal .dialog', state='visible', timeout=15000)
+            except Exception: errors.append(f'{lvl}: no blunder dialog'); page.close(); continue
+            got = page.inner_text('#boardModal .dialog h2')
+            if not got.startswith(title): errors.append(f'{lvl}: title {got!r}, expected {title!r}…')
+            for w in has + hasnt:
+                found = page.query_selector(f'#boardModal .dialog {w}') is not None if w[0] in '.t' and ' ' not in w and (w[0] == '.' or w.startswith('table')) else w in page.inner_text('#boardModal .dialog')
+                if found != (w in has): errors.append(f"{lvl}: {w!r} {'missing' if w in has else 'should not be there'}")
+            if lvl in ('hard', 'perfect'):   # the ranked list ends with your play, marked
+                rows = page.evaluate("[...document.querySelectorAll('#boardModal table.rank tbody tr')].map(r => r.className)")
+                if len(rows) != (4 if lvl == 'hard' else 6) or rows[-1] != 'you': errors.append(f'{lvl}: ranked rows {rows}')
+            # doubling far behind (the computer is nearly home): the cube explanation at this level
+            page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(400)
+            page.evaluate("""() => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+                P[24] = 2; P[13] = 5; P[8] = 3; P[6] = 5; P[26 + 2] = 5; P[26 + 3] = 5; P[26 + 4] = 5; S.g.P = P; S.g.cube = 1; S.g.owner = -1; S.g.turn = 0; S.g.phase = 'preroll';
+                S.ts = null; S.busy = false; S.preview = null; B.updateUI(); }""")
+            page.wait_for_timeout(200)
+            page.evaluate("document.getElementById('bDouble').click()")
+            try: page.wait_for_selector('#boardModal .dialog', state='visible', timeout=10000)
+            except Exception: errors.append(f'{lvl}: no cube dialog for a double far behind'); page.close(); continue
+            text = page.inner_text('#boardModal .dialog')
+            cube_want = {'easy': 'You aren’t ahead', 'perfect': 'double/take', 'medium': 'easy take', 'hard': 'easy take'}[lvl]
+            if cube_want not in text: errors.append(f'{lvl}: cube explanation lacks {cube_want!r}: {text[:200]!r}')
+            if lvl == 'easy' and '%' in text: errors.append(f'easy: cube explanation has percentages: {text[:200]!r}')
+            page.close()
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: explanations by level (Beginner plain, Intermediate stories, Advanced shots and top 3, Expert numbers), plays and cube")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+def review_check(name, opts):
+    """Your rated moves in the move list can be clicked: the board goes back to that position with its dice, the coach's
+    verdict shows below it, and Back to the game (or Escape) returns without changing the game. It works after a reload,
+    and not while the computer is moving."""
+    errors = []
+    roll64 = """() => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+        const me = {24: 2, 13: 4, 8: 3, 6: 5, 1: 1}, cpu = {24: 1, 23: 1, 13: 5, 8: 3, 6: 5};
+        for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
+        S.g.P = P; S.g.opening = null; S.g.phase = 'preroll'; S.g.turn = 0; B.updateUI();
+        const q = [5.5 / 6, 3.5 / 6]; crypto.getRandomValues = a => { a[0] = Math.floor((q.length ? q.shift() : Math.random()) * 4294967296); return a; };
+        document.getElementById('bRoll').click(); }"""
+    play = """() => { const B = window.__bg, S = B.S, E = B.E, c = S.ts.cands.find(c => E.fmtMove(c.steps) === '8/2* 8/4');
+        S.g.P = Int8Array.from(c.pos); S.ts.played = c.steps.slice(); B.finishHumanMove(); return Array.from(S.ts.start).join(','); }"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3, level: 'hard' })); }")
+        page.reload(); page.wait_for_timeout(300)
+        page.evaluate(roll64)
+        page.wait_for_function("() => window.__bg.S.g.phase === 'move' && window.__bg.S.ts", timeout=10000)
+        start = page.evaluate(play)
+        page.wait_for_selector('#boardModal .dialog', state='visible', timeout=15000)
+        page.click('#boardModal .acts .btn.primary')   # Continue: the explanation is dismissed
+        # while the computer moves, a click only says to wait
+        page.evaluate("document.querySelector('#log li.review').click()")
+        if page.is_visible('#dock .dialog.review'): errors.append('review opened during the computer\'s turn')
+        page.wait_for_function("() => window.__bg.S.g.phase === 'preroll'", timeout=30000)
+        page.reload(); page.wait_for_timeout(500)
+        before = page.evaluate("[Array.from(window.__bg.S.g.P).join(','), window.__bg.S.g.phase, document.getElementById('log').children.length]")
+        rows = page.evaluate("[...document.querySelectorAll('#log li.review')].map(l => l.textContent)")
+        if len(rows) != 1 or '8/2* 8/4' not in rows[0]: errors.append(f'reviewable rows after a reload: {rows}')
+        page.evaluate("document.querySelector('#log li.review').click()")
+        try: page.wait_for_selector('#dock .dialog.review', state='visible', timeout=10000)
+        except Exception: errors.append('clicking your move did not open the review'); browser.close(); return False
+        st = page.evaluate("""() => { const S = window.__bg.S; return { P: S.preview && Array.from(S.preview.P).join(','), dice: S.preview && S.preview.dice,
+            title: document.querySelector('#dock .dialog.review h2').textContent, rank: !!document.querySelector('#dock .dialog.review table.rank'),
+            roll: !document.getElementById('bRoll').hidden }; }""")
+        if st['P'] != start: errors.append('the board does not show the position before the move')
+        if st['dice'] != [6, 4]: errors.append(f"dice shown: {st['dice']}")
+        if not st['title'].startswith('Blunder: −0.4') or not st['rank']: errors.append(f"review content: {st}")
+        if st['roll']: errors.append('Roll button shown during the review')
+        page.click('#dock .dialog.review .acts button >> nth=1')   # the stronger play, drawn on the board
+        if page.evaluate("window.__bg.S.preview.steps.length") == 0: errors.append('Show stronger play did not show it')
+        page.keyboard.press('Escape'); page.wait_for_timeout(300)
+        after = page.evaluate("[Array.from(window.__bg.S.g.P).join(','), window.__bg.S.g.phase, document.getElementById('log').children.length]")
+        if page.evaluate("!!window.__bg.S.preview") or page.is_visible('#dock .dialog.review'): errors.append('review still open after Escape')
+        if after != before: errors.append(f'the review changed the game: {before} -> {after}')
+        if not page.is_visible('#bRoll'): errors.append('Roll button not back after the review')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: a move in the move list reopens its position with the coach, also after a reload")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+def level_change_check():
+    """The level can't change during a match: choosing another asks to start a new match at it (Keep playing leaves
+    everything as it was). Before the first roll of a match it just changes, without asking."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**VIEWPORTS['desktop'])
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3 })); }")
+        page.reload(); page.wait_for_timeout(300)
+        lv = lambda: page.evaluate("[window.__bg.ST.level, document.querySelector('input[name=lvl]:checked').value]")
+        pick = lambda v: page.click(f'label:has(input[name=lvl][value={v}])')
+        pick('medium'); page.wait_for_timeout(200)
+        if page.is_visible('#cfOverlay'): errors.append('asked before the first roll of the match')
+        if lv() != ['medium', 'medium']: errors.append(f'before the first roll the level did not change: {lv()}')
+        page.click('#bRoll')
+        page.wait_for_function("() => window.__bg.S.g.phase !== 'opening'", timeout=8000)
+        page.wait_for_function("() => !window.__bg.S.busy", timeout=30000)
+        game = page.evaluate("[Array.from(window.__bg.S.g.P).join(','), window.__bg.S.g.phase, document.getElementById('log').children.length]")
+        pick('hard'); page.wait_for_timeout(200)
+        if not page.is_visible('#cfOverlay'): errors.append('no question when changing the level during a match')
+        elif 'Start a new match at Advanced?' not in page.inner_text('#cfBox'): errors.append(f"question: {page.inner_text('#cfBox')!r}")
+        if lv() != ['medium', 'medium']: errors.append(f'the level changed before the answer: {lv()}')
+        page.locator('#cfBox button', has_text='Keep playing').click(); page.wait_for_timeout(200)
+        if lv() != ['medium', 'medium']: errors.append(f'Keep playing changed the level: {lv()}')
+        if page.evaluate("[Array.from(window.__bg.S.g.P).join(','), window.__bg.S.g.phase, document.getElementById('log').children.length]") != game: errors.append('Keep playing changed the game')
+        pick('hard'); page.wait_for_timeout(200)
+        page.locator('#cfBox button', has_text='Start new match').click(); page.wait_for_timeout(300)
+        if lv() != ['hard', 'hard']: errors.append(f'Start new match did not set the level: {lv()}')
+        if page.evaluate("window.__bg.S.g.phase") != 'opening': errors.append('no new match after the level change')
+        pick('perfect'); page.wait_for_timeout(200)   # a new match, no roll yet: no question
+        if page.is_visible('#cfOverlay') or lv() != ['perfect', 'perfect']: errors.append(f'asked (or did not change) right after the new match: {lv()}')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: changing the level during a match asks to start a new match; not before the first roll")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 def level_check():
     """The level buttons read Beginner to Expert, and the coach rates moves more leniently at lower levels."""
     errors = []
@@ -481,8 +635,8 @@ def double_button_check(name, opts):
 
 
 def no_move_check(name, opts):
-    """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for Skip turn,
-    which is on the board, just below the dice (not below the board). Before that: the large Roll button on the board, centred on its right half."""
+    """When you can't move, the status line says why (bar entry closed, or every landing point held), with no panel,
+    and waits for Skip turn, which is on the board just below the dice, unfocused (it looks like Roll). Before that: the large Roll button on the board, centred on its right half."""
     errors = []
     cases = [  # your position (index: count), the computer's (its own numbering), dice, words the explanation must contain
         ({25: 1, 6: 5, 8: 3, 13: 4, 24: 2}, {6: 4, 3: 2, 12: 5, 8: 4}, [6, 3], ['on the bar', '19-point', '22-point']),
@@ -532,18 +686,16 @@ def no_move_check(name, opts):
                 for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
                 let a = 0, b = 0; for (let i = 0; i < 26; i++) { a += P[i]; b += P[26 + i]; } P[0] += 15 - a; P[26] += 15 - b;
                 S.g.P = P; S.g.opening = null; S.g.dice = { side: 0, vals: dice, used: dice.map(() => false) }; B.startHumanMove(dice); }""", [me, cpu, dice])
-            try: page.wait_for_selector('#dock .dialog.inline', state='visible', timeout=3000)
-            except Exception: errors.append(f'{dice}: no explanation below the board'); continue
-            text = page.inner_text('#dock .dialog.inline')
-            # the board keeps its size, and the short panel shows all its text without scrolling
-            if page.evaluate("(() => { const r = document.getElementById('board').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()") != board0: errors.append(f'{dice}: the board changed size for the panel')
-            if page.evaluate("(() => { const d = document.querySelector('#dock .dialog.inline'); return d.scrollHeight > d.clientHeight + 1; })()"):
-                errors.append(f'{dice}: the panel text does not fit (it scrolls)')
+            try: page.wait_for_function("() => document.getElementById('status').textContent.startsWith('You can’t move.')", timeout=3000)
+            except Exception: errors.append(f'{dice}: the status line does not say you can’t move: {page.inner_text("#status")!r}'); continue
+            text = page.inner_text('#status')
+            if page.is_visible('#dock .dialog'): errors.append(f'{dice}: a panel opened below the board')
+            if page.evaluate("(() => { const r = document.getElementById('board').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()") != board0: errors.append(f'{dice}: the board changed size')
+            if page.evaluate("(() => { const d = document.getElementById('status'), r = d.getBoundingClientRect(); return d.scrollHeight > d.clientHeight + 1 || r.bottom > innerHeight; })()"):
+                errors.append(f'{dice}: the status text does not fit')
             for w in words:
                 if w not in text: errors.append(f'{dice}: {w!r} missing from {text!r}')
-            btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline button')].filter(b => b.offsetParent).map(b => b.textContent)")
-            if btns: errors.append(f'{dice}: buttons below the board: {btns} (Skip turn is only on the board)')
-            if page.evaluate("document.activeElement && document.activeElement.id") != 'bSkip': errors.append(f"{dice}: the board's Skip turn doesn't have the focus")
+            if page.evaluate("document.activeElement && document.activeElement.id") == 'bSkip': errors.append(f"{dice}: Skip turn has the focus (its focus ring makes it look unlike Roll)")
             # Skip turn on the board, just below the dice so they stay readable (the dice span y 318-372 of the board's 690)
             sk = page.evaluate("""() => { const b = document.getElementById('board').getBoundingClientRect(), e = document.getElementById('bSkip'), r = e.getBoundingClientRect();
                 return { vis: !e.hidden && r.width > 0, x: ((r.left + r.right) / 2 - b.left) / b.width * 1000, top: (r.top - b.top) / b.height * 690, lines: Math.round(r.height / parseFloat(getComputedStyle(e).lineHeight || 20)) }; }""")
@@ -552,16 +704,17 @@ def no_move_check(name, opts):
             page.wait_for_timeout(1800)   # it waits for the player, it doesn't move on by itself
             if page.evaluate('window.__bg.S.g.phase') != 'move': errors.append(f'{dice}: the turn ended without Skip turn')
             if k % 2: page.click('#bSkip')
-            else: page.keyboard.press('Escape')   # Escape skips too
+            else: page.focus('#btnNew'); page.keyboard.press(' ')   # Space skips too, even with another button focused
             page.wait_for_timeout(200)
             if page.is_visible('#bSkip'): errors.append(f'{dice}: board Skip turn still shown after skipping')
+            if page.is_visible('#cfOverlay'): errors.append(f'{dice}: Space pressed the focused button instead of skipping')
             page.wait_for_timeout(200)
-            if page.is_visible('#dock .dialog.inline'): errors.append(f'{dice}: explanation still open after Skip turn')
+            if 'can’t move' in page.inner_text('#status'): errors.append(f'{dice}: status still says you can’t move after Skip turn')
             ph = page.evaluate('window.__bg.S.g.phase')
             if ph == 'move': errors.append(f"{dice}: still the player's turn after Skip turn")
             page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(500)
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  {name}: board Roll button; no legal move: explained below the board, Skip turn only on the board")
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: board Roll button; no legal move: explained in the status line, Skip turn on the board")
     for e in errors: print('      error:', e)
     return not errors
 
@@ -653,10 +806,11 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [combined_move_check(), resign_offer_check(), level_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results = [combined_move_check(), resign_offer_check(), level_check(), level_change_check(), explanation_levels_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
     results += [no_move_check(n, VIEWPORTS[n]) for n in names]
     results += [double_button_check(n, VIEWPORTS[n]) for n in names]
+    results += [review_check(n, VIEWPORTS[n]) for n in names]
     if 'desktop' in names: results.append(level_offer_check())
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)
