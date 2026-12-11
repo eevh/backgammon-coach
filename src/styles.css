@@ -243,16 +243,12 @@ fieldset.seg{margin:0;min-width:0}
 .dock > .dialog.inline{flex:1 1 auto;min-height:0;max-height:none;margin:0;align-content:start}
 /* a brief panel ("You can't move"): only as tall as its text, the board keeps its size; it scrolls if the dock is shorter */
 .dock > .dialog.inline.brief{flex:0 1 auto}
-.dock > .dialog.inline.brief{padding-top:8px}
+.dock > .dialog.inline.brief{padding-top:8px;padding-bottom:8px}
 /* its title is the bold start of the text (for screen readers it stays a heading), which saves a line */
 .dialog.inline.brief h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;margin:0}
 .dialog.inline.brief p{margin:0;font-size:.95rem;line-height:1.4}
-.dialog.inline.brief .acts{padding:4px 0 6px;margin-top:4px;border-top:0}
+.dialog.inline.brief .acts{display:none}   /* Skip turn is on the board */
 @container (max-width:360px){.dialog.inline.brief p{font-size:.9rem;line-height:1.35}}
-/* with room beside it, Skip turn goes to the right of the text, so the panel stays two or three lines tall */
-@container (min-width:560px){.dialog.inline.brief{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:20px;align-items:center;padding-bottom:8px}
-  .dialog.inline.brief > *{grid-column:1}
-  .dialog.inline.brief > .acts{grid-column:2;grid-row:1 / span 2;position:static;border-top:0;padding:0;margin:0;background:none}}
 @media (min-width:860px){
   .dialog.inline:has(> .cmp){display:grid;grid-template-columns:minmax(0,1.6fr) minmax(250px,1fr);column-gap:24px;align-items:start}
   .dialog.inline:has(> .cmp) > *{grid-column:1}

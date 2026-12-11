@@ -112,6 +112,8 @@ def run(name, opts, steps, level, seed):
                     page.get_by_role('button', name=rng.choice(['Take', 'Pass']), exact=True).click()
                 elif 'Roll anyway' in bt:
                     page.get_by_role('button', name='Roll anyway').click()
+                elif t == 'You can’t move':
+                    page.click('#bSkip')   # Skip turn is only on the board
                 else:
                     page.locator('#dialog .acts button.primary').first.click()
                 page.wait_for_timeout(40)
@@ -355,7 +357,7 @@ def level_check():
 
 
 def level_offer_check():
-    """Levels unlock one by one: a new player has Beginner only; 5 matches won at a level open the next, with an offer
+    """Levels unlock one by one: a new player has Beginner only; 3 matches won at a level open the next, with an offer
     to move up. Three matches in a row won offer the next level up (if open), three lost the next level down; Stay resets
     the count. Games inside a match don't count. Locked levels can't be chosen. The counts survive a reload."""
     errors = []
@@ -394,19 +396,19 @@ def level_offer_check():
         # a new player: Beginner only; a locked level says why and isn't chosen
         if level() != 'easy' or locked() != ['medium', 'hard', 'perfect']: errors.append(f'new player: {level()}, locked {locked()}')
         click_level('medium')
-        if level() != 'easy' or 'Win 5 matches at Beginner' not in page.inner_text('#toast'): errors.append(f'clicking a locked level: {level()}, toast {page.inner_text("#toast")!r}')
+        if level() != 'easy' or 'Win 3 matches at Beginner' not in page.inner_text('#toast'): errors.append(f'clicking a locked level: {level()}, toast {page.inner_text("#toast")!r}')
         # a game won inside a longer match doesn't count: only the end of a match does
         page.evaluate("() => { window.__bg.S.match.length = 3; }")
         page.evaluate("() => { window.__bg.endGame(0, 1, 'single'); }"); page.wait_for_timeout(150)
         page.click('#dialog .acts .btn.primary'); page.wait_for_timeout(200)
         if page.evaluate("window.__bg.ST.wins.easy || 0") != 0: errors.append('a game inside a match counted as a match')
         page.evaluate("() => { window.__bg.S.match.length = 1; }")
-        # Beginner: 3 wins offer nothing (Intermediate still locked); 5 unlock it (a reload in between); Stay
-        for i in range(4):
+        # Beginner: 2 wins offer nothing (Intermediate still locked); 3 unlock it (a reload in between); Stay
+        for i in range(2):
             if match(0): errors.append(f'offer after {i + 1} match win(s) at Beginner: {title()!r}')
-            if i == 1: page.reload(); page.wait_for_timeout(300)
+            if i == 0: page.reload(); page.wait_for_timeout(300)
         offer = match(0, 'Stay')
-        if offer != 'Intermediate unlocked': errors.append(f'after 5 match wins at Beginner: {offer!r}')
+        if offer != 'Intermediate unlocked': errors.append(f'after 3 match wins at Beginner: {offer!r}')
         if level() != 'easy' or locked() != ['hard', 'perfect']: errors.append(f'after unlocking, staying: {level()}, locked {locked()}')
         # Stay restarted the count: three more wins in a row offer the move up
         for i in range(2):
@@ -421,11 +423,11 @@ def level_offer_check():
         if offer != 'Move down to Beginner?': errors.append(f'after 3 match losses at Intermediate: {offer!r}')
         if level() != 'medium': errors.append(f'level changed after Stay: {level()}')
         if match(1): errors.append('offer right after Stay: the count should start again')
-        # Intermediate: 3 wins offer nothing (Advanced locked), 5 unlock Advanced; move up
-        for i in range(4):
+        # Intermediate: 2 wins offer nothing (Advanced locked), 3 unlock Advanced; move up
+        for i in range(2):
             if match(0): errors.append(f'offer after {i + 1} match win(s) at Intermediate: {title()!r}')
         offer = match(0, 'Move up')
-        if offer != 'Advanced unlocked' or level() != 'hard': errors.append(f'after 5 match wins at Intermediate: {offer!r}, level {level()}')
+        if offer != 'Advanced unlocked' or level() != 'hard': errors.append(f'after 3 match wins at Intermediate: {offer!r}, level {level()}')
         if locked() != ['perfect']: errors.append(f'locked after unlocking Advanced: {locked()}')
         click_level('perfect')
         if level() != 'hard': errors.append('chose the locked Expert level')
@@ -433,8 +435,13 @@ def level_offer_check():
         if level() != 'easy': errors.append(f'could not go back to Beginner: {level()}')
         for i in range(3):
             if match(1): errors.append(f'Beginner, loss {i + 1}: offered {title()!r}, but there is no level below Beginner')
+        # wins saved when unlocking took 5: 4 at Beginner and 3 at Intermediate now open up to Advanced
+        page.evaluate("""() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1');
+            localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', level: 'easy', unlocked: 0, wins: { easy: 4, medium: 3 } })); }""")
+        page.reload(); page.wait_for_timeout(300)
+        if locked() != ['perfect']: errors.append(f'saved wins (4 Beginner, 3 Intermediate) should open Advanced: locked {locked()}')
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  desktop: levels unlock after 5 match wins; 3 matches in a row offer a level up or down")
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: levels unlock after 3 match wins; 3 matches in a row offer a level up or down")
     for e in errors: print('      error:', e)
     return not errors
 
@@ -475,7 +482,7 @@ def double_button_check(name, opts):
 
 def no_move_check(name, opts):
     """When you can't move, the dock says why (bar entry closed, or every landing point held) and waits for Skip turn,
-    which is also on the board, just below the dice. Before that: the large Roll button on the board, centred on its right half."""
+    which is on the board, just below the dice (not below the board). Before that: the large Roll button on the board, centred on its right half."""
     errors = []
     cases = [  # your position (index: count), the computer's (its own numbering), dice, words the explanation must contain
         ({25: 1, 6: 5, 8: 3, 13: 4, 24: 2}, {6: 4, 3: 2, 12: 5, 8: 4}, [6, 3], ['on the bar', '19-point', '22-point']),
@@ -534,16 +541,18 @@ def no_move_check(name, opts):
                 errors.append(f'{dice}: the panel text does not fit (it scrolls)')
             for w in words:
                 if w not in text: errors.append(f'{dice}: {w!r} missing from {text!r}')
-            btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline .acts button')].map(b => b.textContent)")
-            if btns != ['Skip turn']: errors.append(f'{dice}: buttons {btns}')
-            # Skip turn on the board too, just below the dice so they stay readable (the dice span y 318-372 of the board's 690)
+            btns = page.evaluate("[...document.querySelectorAll('#dock .dialog.inline button')].filter(b => b.offsetParent).map(b => b.textContent)")
+            if btns: errors.append(f'{dice}: buttons below the board: {btns} (Skip turn is only on the board)')
+            if page.evaluate("document.activeElement && document.activeElement.id") != 'bSkip': errors.append(f"{dice}: the board's Skip turn doesn't have the focus")
+            # Skip turn on the board, just below the dice so they stay readable (the dice span y 318-372 of the board's 690)
             sk = page.evaluate("""() => { const b = document.getElementById('board').getBoundingClientRect(), e = document.getElementById('bSkip'), r = e.getBoundingClientRect();
                 return { vis: !e.hidden && r.width > 0, x: ((r.left + r.right) / 2 - b.left) / b.width * 1000, top: (r.top - b.top) / b.height * 690, lines: Math.round(r.height / parseFloat(getComputedStyle(e).lineHeight || 20)) }; }""")
             if not sk['vis'] or not (680 < sk['x'] < 716 and 372 <= sk['top'] < 400): errors.append(f'{dice}: Skip turn not just below the dice on the board: {sk}')
             if page.is_visible('#bRoll'): errors.append(f"{dice}: board Roll button shown while the player can't move")
             page.wait_for_timeout(1800)   # it waits for the player, it doesn't move on by itself
             if page.evaluate('window.__bg.S.g.phase') != 'move': errors.append(f'{dice}: the turn ended without Skip turn')
-            page.click('#bSkip' if k % 2 else '#dock .dialog.inline .acts button')   # one case with each button
+            if k % 2: page.click('#bSkip')
+            else: page.keyboard.press('Escape')   # Escape skips too
             page.wait_for_timeout(200)
             if page.is_visible('#bSkip'): errors.append(f'{dice}: board Skip turn still shown after skipping')
             page.wait_for_timeout(200)
@@ -552,7 +561,7 @@ def no_move_check(name, opts):
             if ph == 'move': errors.append(f"{dice}: still the player's turn after Skip turn")
             page.evaluate("localStorage.removeItem('bgcoach.game')"); page.reload(); page.wait_for_timeout(500)
         browser.close()
-    print(f"{'PASS' if not errors else 'FAIL'}  {name}: board Roll button; no legal move: explained below the board, Skip turn there and on the board")
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: board Roll button; no legal move: explained below the board, Skip turn only on the board")
     for e in errors: print('      error:', e)
     return not errors
 
