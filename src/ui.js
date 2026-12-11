@@ -101,10 +101,13 @@ const ST = loadJSON('bgcoach.settings', DEF);
 /* Levels are unlocked one by one: ST.unlocked is the index (in LEVEL_ORDER) of the highest open level; winning
    UNLOCK_WINS matches at that level opens the next (ST.wins counts match wins per level). A new player starts with
    Beginner only. Settings saved before locks existed keep every level up to the one in use. */
+const UNLOCK_WINS = 3, STREAK_ASK = 3;
 function initLocks(saved) {
   if (typeof ST.unlocked !== 'number') ST.unlocked = saved ? Math.max(0, ['easy', 'medium', 'hard', 'perfect'].indexOf(saved.level || 'medium')) : 0;
   ST.unlocked = Math.min(3, Math.max(0, ST.unlocked | 0));
   if (!ST.wins || typeof ST.wins !== 'object') ST.wins = {};
+  // wins counted when unlocking took 5 (before 11 December 2026): enough of them open the next level now
+  while (ST.unlocked < 3 && (ST.wins[['easy', 'medium', 'hard'][ST.unlocked]] || 0) >= UNLOCK_WINS) ST.unlocked++;
   delete ST.streak;   // the old count of games in a row; the level offer now counts matches (ST.mstreak)
 }
 initLocks((() => { try { return JSON.parse(localStorage.getItem('bgcoach.settings')); } catch (e) { return null; } })());
@@ -118,7 +121,6 @@ const LEVEL_TOAST = { easy: 'The computer plays weakly, and the coach stops you 
 const strict = () => STRICT[ST.level] || 1;
 const BLUNDER = () => 0.08 * strict();   // equity loss from which a decision is a blunder at the current level
 const LEVEL_ORDER = ['easy', 'medium', 'hard', 'perfect'];
-const UNLOCK_WINS = 5, STREAK_ASK = 3;
 const levelOpen = v => LEVEL_ORDER.indexOf(v) <= ST.unlocked;
 function lockNote(v) {   // why a level is locked, and how far along the player is
   const prev = LEVEL_ORDER[LEVEL_ORDER.indexOf(v) - 1];
@@ -707,11 +709,14 @@ function startHumanMove(dice) {
     maxUsed: list.maxUsed, finals: new Set(list.map(c => c.key)), cands: list, played: [], hist: [], memo: new Map() };
   S.sel = null; S.dests = null; $('hintSec').hidden = true;
   render(); updateUI(); saveGame(dice);
-  if (list.maxUsed === 0) {   // no legal move: say why below the board and wait for Skip turn (also on the board, over the dice)
+  if (list.maxUsed === 0) {   // no legal move: say why below the board and wait for Skip turn on the board, just below the dice
     S.busy = true; S.noMove = true; updateUI();
     setLogText(lastHumanLi, 'cannot move'); coachReset();
     (async () => {
-      await dialog({ inline: true, brief: true, title: 'You can’t move', html: `<p><b>You can’t move.</b> ${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'Skip turn', value: 'end', primary: true }] });
+      // the panel's own button is hidden (styles.css): the board's Skip turn and Escape close it
+      const p = dialog({ inline: true, brief: true, title: 'You can’t move', html: `<p><b>You can’t move.</b> ${noMoveReason(g.P, dice)}</p>`, buttons: [{ label: 'Skip turn', value: 'end', primary: true }] });
+      $('bSkip').focus({ preventScroll: true });
+      await p;
       S.noMove = false; S.busy = false; g.phase = 'cpu'; S.ts = null; cpuTurn();
     })();
     return;
@@ -1526,7 +1531,7 @@ async function cpuPlay(dice) {
     S.lastCpu = { P: before, steps: m.steps };
   }
   if (g.P[26] === 15) { S.busy = false; return bearoffWin(1); }
-  await sleep(250);
+  await sleep(moveDur() ? 90 : 125);   // after the last checker lands (and its 70 ms), your Roll appears: ~160 ms
   S.busy = false;
   beginHumanTurn();
   if (m.steps.length) status(`The computer played <b>${E.fmtMove(m.steps)}</b>. Your turn.`, 3500);

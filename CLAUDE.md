@@ -262,7 +262,7 @@ Coach and ratings
   Expert only. Error rates are not scaled.
 - The level control is labelled "Level" (Beginner, Intermediate, Advanced, Expert): it sets the computer's strength and the
   coach's strictness together.
-- Levels are unlocked one by one (since 10 December 2026): a new player has Beginner only; winning 5 matches at the
+- Levels are unlocked one by one (since 10 December 2026): a new player has Beginner only; winning 3 matches at the
   highest open level opens the next (`ST.unlocked`, `ST.wins` per level in `bgcoach.settings`). Locked levels show a
   padlock, can't be chosen, and say on click or hover how many wins are still needed; lower levels stay open. Settings
   saved before the locks keep every level up to the one in use. The first-visit tour names the locked levels.
@@ -287,8 +287,8 @@ Coach and ratings
 - Forced moves and "cannot move" are not coached; the coach panel resets at each new game.
 - When the player can't move, a short panel below the board (as tall as its text; the board keeps its size, unlike
   practice panels; `brief` in `dialog`) says why (the bar's entry points are held, or every
-  landing point is held, naming the dice) and waits for a "Skip turn" button (there and on the board, just
-  below the dice so they stay readable); the turn doesn't pass by itself.
+  landing point is held, naming the dice) and waits for the "Skip turn" button on the board, just below the dice so
+  they stay readable (since 11 December 2026 not also in the panel; Escape skips too); the turn doesn't pass by itself.
 - Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
 - Statistics summary only at the end of the match, not after each game.
 
