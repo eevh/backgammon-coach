@@ -118,12 +118,18 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
     const ctx = { myAway: 7, oppAway: 7, cube: centered ? 1 : 2, pc: false, centered, race };
     const ca = E.cubeAnalysis(o, ctx), rc = race ? R : C;
     const gap = centered ? Math.min(rc.capC, rc.gapC * ca.tp) : Math.min(rc.capO, rc.gapO * ca.tp);
-    const tg = race ? 0 : C.tg;
+    // the margin is at most what the gammon chances are worth: none without them
+    const gVal = Math.max(0, ca.ND - E.mwc(Float64Array.of(w, 0, 0, o[3], o[4]), ctx));
+    const tg = race ? 0 : Math.min(C.tg, gVal);
     if (Math.abs(ca.gap - gap) > 1e-12 || ca.tooGood !== (!ca.shouldTake && ca.ND + tg > ca.DP)) ok = false;
     if (!race && !ca.shouldTake && ca.ND < ca.DP && ca.ND + tg > ca.DP) { nearTooGood++; if (ca.action !== 'nodouble' || ca.reason !== 'toogood') ok = false; }
+    if (!race && gw === 0 && ca.reason === 'toogood') ok = false;
     n++;
   }
   check(ok && nearTooGood > 0, `cube windows and "too good" margin follow CONTACT_CUBE / RACE_CUBE (${n} cases, ${nearTooGood} within the margin)`);
+  // a near-certain win with no gammon chances is a cash, never "too good" (the coach said "too good" at 0.0% gammons)
+  const sure = E.cubeAnalysis(Float64Array.of(0.97, 0, 0, 0.001, 0), { myAway: 4, oppAway: 5, cube: 1, pc: false, centered: true, race: null });
+  check(sure.action === 'double' && sure.reason === 'cash', `no gammon chances: a near-certain win is a double and pass, not "too good" (${sure.reason})`);
 }
 
 // ---------- 6: cube evaluation two rolls ahead (coach and Perfect) ----------
