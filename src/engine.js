@@ -573,7 +573,9 @@ const RACE_CUBE = { race: { live: 0.79, gapC: 0.40, gapO: 0.25, capC: 0.085, cap
    instead of cashing when no double is worth at least DP - tg (the cubeless no-double value undervalues playing on,
    which keeps cube access). Fitted to GNU Backgammon's cubeful 2-ply verdicts on 2 x 200 self-play positions at
    5- and 9-point match scores (tests/gnubg/eval_cube.cjs), each set checked against the other: doubling errors fell
-   from 13.8 / 18.8 to 6.9 / 9.0. The take point (live 0.8) did not carry over between the sets, so it stays. */
+   from 13.8 / 18.8 to 6.9 / 9.0. The take point (live 0.8) did not carry over between the sets, so it stays.
+   cubeAnalysis caps tg at the value of the gammon chances (seeds 7 / 101 / 202 two rolls ahead: 5.7 / 6.6 / 7.9 ->
+   5.0 / 4.2 / 5.6; one roll ahead 6.1 / 5.7 / 8.6 -> 4.4 / 2.7 / 6.5). */
 const CONTACT_CUBE = { live: 0.8, gapC: 0.10, gapO: 0.15, capC: 0.10, capO: 0.08, tg: 0.04 };
 /* 'home' if both sides have every checker in their home board, 'race' for other positions without contact, else null */
 function raceKind(P) {
@@ -602,7 +604,10 @@ function cubeAnalysis(o, ctx) {
   const DT = DTdead - credit;
   const takeMargin = pT - tp;
   const shouldTake = takeMargin >= 0;
-  const tooGood = !shouldTake && ND + (rc.tg || 0) > DP;
+  // the margin rewards playing on for a gammon, so it is at most what your gammon chances are worth here: with no
+  // gammon chances (or none that count at this score) playing on is too good only if it beats cashing outright
+  const gVal = Math.max(0, ND - mwc([w, 0, 0, o[3], o[4]], ctx));
+  const tooGood = !shouldTake && ND + Math.min(rc.tg || 0, gVal) > DP;
   const gap = ctx.centered ? Math.min(rc.capC, rc.gapC * tp) : Math.min(rc.capO, rc.gapO * tp);
   let action = 'nodouble', reason;
   if (c >= a) reason = 'dead';

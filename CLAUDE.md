@@ -167,12 +167,14 @@ ahead); the old network in brackets:
 
 | Set | Double error rate, seeds 7 / 101 / 202 | Take error rate, seeds 7 / 101 / 202 |
 |---|---|---|
-| contact, coach and Perfect | 5.7 / 6.6 / 7.9 (5.7 / 10.8 / 10.3) | 0.7 / 4.7 / 5.1 (2.8 / 16.3 / 17.1) |
-| contact, Hard | 6.1 / 5.7 / 8.6 (6.9 / 9.0 / 11.3) | 1.6 / 3.2 / 6.1 (5.3 / 22.4 / 18.7) |
+| contact, coach and Perfect | 5.0 / 4.2 / 5.6 (5.7 / 10.8 / 10.3) | 0.7 / 4.7 / 5.1 (2.8 / 16.3 / 17.1) |
+| contact, Hard | 4.4 / 2.7 / 6.5 (6.9 / 9.0 / 11.3) | 1.6 / 3.2 / 6.1 (5.3 / 22.4 / 18.7) |
 | race, coach and Perfect | 2.5 / 7.6 / 4.8 | 0.7 / 7.0 / 2.5 |
 | race, Hard | 2.8 / 7.5 / 6.2 | 0.9 / 10.8 / 4.0 |
 
-Before `CONTACT_CUBE` contact doubling was 13.8 / 18.8 (seeds 7 / 101). With gnubg's own cubeless probabilities the
+Doubling with contact since 11 December 2026, when the "too good" margin was capped at what the gammon chances are
+worth (before: 5.7 / 6.6 / 7.9 coach and Perfect, 6.1 / 5.7 / 8.6 Hard; it called a near-certain win with no gammon
+chances "too good to double"). Before `CONTACT_CUBE` contact doubling was 13.8 / 18.8 (seeds 7 / 101). With gnubg's own cubeless probabilities the
 same cube formulas make few take errors (contact 1.3 / 5.2 / 3.5), so the take errors that were left came from the
 network's winning chances; the retrained network brought them close to that floor. Race cube decisions use the race
 model, not the network's winning chances, so they didn't change.
@@ -210,7 +212,8 @@ model, not the network's winning chances, so they didn't change.
 - Match equity: Kazaross-XG2 table plus post-Crawford values; all decisions use match winning chances (`mwc`).
 - Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE` (fitted to Tom
   Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
-  which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances.
+  which also has a "too good" margin: play on for the gammon unless cashing beats it by 0.04 match winning chances,
+  or by what the gammon chances are worth at this score if that is less (no gammon chances: no margin).
 - Levels (`LEVELS`, keys `easy`, `medium`, `hard`, `perfect`, shown as Beginner, Intermediate, Advanced, Expert;
   the code and test scripts use the keys, and "Hard" / "Perfect" in this file mean those keys): Easy and Medium add noise; Hard plays the top 0-ply move, except when bearing off against
   contact (`bearoffContact`, `deepBoc`), where it searches like Perfect (in the worker); Perfect re-ranks the best
