@@ -209,6 +209,12 @@ model, not the network's winning chances, so they didn't change.
   race positions), gammon calibration for contact positions (`GAMMON_CAL`, fitted to GNU Backgammon rollouts),
   opening book and reply book (GNU Backgammon rollouts), and the exact one-sided bear-off database
   (`buildBearoff`, 54,264 positions, built at page load) when both sides are bearing off.
+- Exact gammon chances at the end of a race (`gammonExact`, since 22 December 2026): when the winner has at most 6 checkers left
+  (all home, done within 3 rolls) and the loser at most 5 outside its home board and none off, both sides are counted out
+  instead of asking the network, which was a few percent off (93.9% where 95.4% is right). Off inside `evalAfter3` (too slow
+  there) and with `setOpts({noGx: true})`. Rollout scores of the gammon sets are unchanged.
+- `rollLuck` (a roll's best play against the average roll, in match winning chances) and `highDieFirst` (the computer plays the
+  higher die first when the order changes neither the position nor the hits).
 - Match equity: Kazaross-XG2 table plus post-Crawford values; all decisions use match winning chances (`mwc`).
 - Cube: `cubeAnalysis` with a live-cube take point and doubling windows; races use `RACE_CUBE` (fitted to Tom
   Keith's race database), contact positions `CONTACT_CUBE` (fitted to gnubg's cubeful verdicts, see How to test),
@@ -311,8 +317,19 @@ Coach and ratings
   `closedOut`/`skipClosedOut` in ui.js): no roll is asked for. Skip turn takes the Roll button's place and size,
   there's no Double, and the status line says the home board is closed. Skipping rolls the dice unseen, so the move
   list still shows the roll with "cannot move". Space, Enter or Escape skip too. Not in practice.
-- Error rate is clickable: this game, this match, last 7 days, all time, each resettable.
-- Statistics summary only at the end of the match, not after each game.
+- A cube decision within 2 percentage points of the borderline is a close one, never a mistake; beyond that only the part past
+  it counts for the rating (`CUBE_SLACK`, `cubeLevel`; since 22 December 2026, before "passed with 36.5%, need 34.6%" was a
+  blunder). In the missed-double dialog "Roll anyway" is the primary button, never "Double now".
+- The coach's verdict on a double, take, pass or resignation that opens no dialog is repeated in the end-of-game dialog, which
+  covers the coach panel (`cubeNote`, `S.g.note`), or named in a short message while play goes on.
+- Error rate is clickable and opens "Your progress" (since 22 December 2026), with tabs: Error rate (this game, this match, last 7
+  days, all time, each resettable), Trend (per day, or per week after three weeks; needs 10 decisions a period), Mistakes (each
+  kind per 100 decisions, last 30 days against before) and Matches & luck. `LSTATS.days` is kept 400 days, with `tags`.
+- Win rate per level (`LSTATS.levels`): starting a new match, or changing level, halfway counts as a loss, and the question says so.
+- Luck: what your rolls gained in match winning chances against the average roll, minus the computer's; the opening roll isn't counted.
+- The end of each game says how well you played, whatever the result, and what the dice did (`playedHTML`, from 3 decisions). It
+  gives the match's error rate only, never the game's, with a marker on the scale of player levels (`ratingScale`, `RATINGS`).
+  The full statistics summary comes only at the end of the match.
 
 Play and controls
 - The opponent has no name: "the computer" in text ("it/its"), "Computer" in the score and the move list. (It
@@ -345,11 +362,15 @@ Play and controls
   open or in practice (a toast says why). Forced moves and "cannot move" rows aren't clickable.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; the computer may decline. The computer offers to resign when it can't win, conceding the
-  most likely result (never more than the human needs for the match); the human may decline and play on. After a
-  decline it doesn't offer the same (or fewer) points again for 4 of its turns (`RESIGN_GAP`, `g.cpuN`/`g.rsnAt`
-  in the saved game, so a reload doesn't bring the offer back); a bigger offer may come sooner.
-  Its offer names what it concedes in the title ("The computer offers to resign a gammon") and shows the points large, the
-  cube ("Gammon × cube 2"), the three kinds with their points and its offer marked, and the score if you accept.
+  most likely result; when that gives you the match it resigns "the match", whatever the points. You may decline and play on.
+  After a decline it doesn't offer the same (or fewer) points again for 4 of its turns (`RESIGN_GAP`, `g.cpuN`/`g.rsnAt`
+  in the saved game), unless playing on can't gain you more; then it may offer again at once. Its offer names what it concedes
+  in the title and shows the points large, the cube, the three kinds with its offer marked, and the score if you accept.
+- The level sets how well the computer resigns (`RESIGN`, since 22 December 2026): lower levels hold on longer, misjudge the gammon
+  chances (so offer too little or too much, unless the result is certain) and accept too low a resignation from you.
+- The coach rates your answer to an offer to resign like a cube decision (`rateResignAnswer`).
+- When you can no longer win and what you lose is certain, a dialog suggests resigning exactly that (single, gammon,
+  backgammon or the match), once per game and kind (`suggestResign`). Not while a roll can still save the gammon.
 - The computer's double and its offer to resign open as a modal on the board, with "Look at the board" (shrinks it to a bar
   under the board, answer buttons still there) so the position can be studied before answering.
 - Reloading the page keeps the match in progress.
@@ -357,6 +378,8 @@ Play and controls
   (cross or Escape). When it ends or is closed, a dialog asks whether to explain the rules; the rules are step-by-step
   lessons for beginners with a board picture where it helps. Both come back from the **?** (Help) button; a tour
   started from Help doesn't ask about the rules again.
+- Help also has Strategy (`STRATEGY`, same form as `RULES`): ten lessons on key points, anchors, primes, counting shots, hitting,
+  duplication, builders, the race, the cube and bearing in.
 - Practice: only blunders are saved, at most 15 per kind of mistake. The Practice button shows a dot, not a
   count. The picker lists kinds with counts; a round is up to 5 random positions of one kind. The earlier wrong
   play is hidden unless the player chooses to see it (then the attempt doesn't count).

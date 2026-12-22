@@ -287,6 +287,87 @@ function calibrateGammons(o) {
   o[1] = gw; o[3] = gl;
   return o;
 }
+/* ---------- exact gammon chances at the end of a race ----------
+   Without contact, when the winner has at most GX_MAX checkers left (all home) and the loser none off, both sides can be
+   counted out: the winner's chances to finish within n rolls, and the loser's best chance to bring everything home and
+   bear one checker off before that. The network was a few percent off here. */
+const GX_MAX = 6, GX_ROLLS = 3, GX_OUT = 5;   // GX_OUT: most loser's checkers still outside its home board
+let GX_ON = true;
+const gxWin = new Map(), gxSave = new Map();
+function gxPut(m, k, v) { if (m.size > 60000) m.clear(); m.set(k, v); return v; }
+/* best chance to bear off all checkers t[1..6] within n rolls */
+function gxClear(t, n) {
+  let on = 0; for (let i = 1; i <= 6; i++) on += t[i];
+  if (!on) return 1; if (n <= 0 || on > 4 * n) return 0;
+  const k = n + ':' + t.join(), c = gxWin.get(k); if (c !== undefined) return c;
+  let sum = 0;
+  for (const [a, b, w] of ROLLS) {
+    let best = 0; const seen = new Set();
+    const rec = (dice) => {
+      let hi = 6; while (hi && !t[hi]) hi--;
+      if (!dice.length || !hi) { const kk = t.join(); if (!seen.has(kk)) { seen.add(kk); const v = gxClear(t.slice(), n - 1); if (v > best) best = v; } return; }
+      const d = dice[0], rest = dice.slice(1);
+      for (let s = hi; s >= 1; s--) {
+        if (!t[s] || (s < d && s !== hi)) continue;
+        const to = s - d; t[s]--; if (to > 0) t[to]++;
+        rec(rest);
+        t[s]++; if (to > 0) t[to]--;
+      }
+    };
+    if (a === b) rec([a, a, a, a]); else { rec([a, b]); rec([b, a]); }
+    sum += w * best;
+  }
+  return gxPut(gxWin, k, sum / 36);
+}
+/* The loser's best chance to bear off a checker in time. t[1..24]: its checkers, on roll; alive[i]: the chance that the
+   winner, not finished before the loser's i-th roll from now, is still not finished before the one after it. */
+function gxSaved(t, alive, i, id) {
+  let pips = 0, out = 0; for (let j = 7; j <= 24; j++) if (t[j]) { out += t[j]; pips += t[j] * (j - 6); }
+  const left = alive.length - i;
+  if (left <= 0 || out + 1 > 4 * left || pips + 1 > 24 * left) return 0;
+  const k = id + '|' + i + ':' + t.join(), c = gxSave.get(k); if (c !== undefined) return c;
+  let sum = 0;
+  for (const [a, b, w] of ROLLS) {
+    if (!alive[i] && (pips + 1 > (a === b ? 4 * a : a + b) || out + 1 > (a === b ? 4 : 2))) continue;   // last chance, roll too small
+    let best = 0; const seen = new Set();
+    const rec = (dice) => {
+      if (best === 1) return;
+      let hi = 24; while (!t[hi]) hi--;
+      if (!dice.length) { const kk = t.join(); if (!seen.has(kk)) { seen.add(kk); const v = alive[i] ? alive[i] * gxSaved(t.slice(), alive, i + 1, id) : 0; if (v > best) best = v; } return; }
+      const d = dice[0], rest = dice.slice(1);
+      if (hi <= 6 && (t[d] || hi < d)) { best = 1; return; }
+      for (let s = hi; s >= (hi > 6 ? 7 : 1); s--) {   // while checkers are outside, moves inside the home board don't help
+        if (!t[s] || s - d < 1) continue;
+        t[s]--; t[s - d]++; rec(rest); t[s]++; t[s - d]--;
+      }
+    };
+    if (a === b) rec([a, a, a, a]); else { rec([a, b]); rec([b, a]); }
+    sum += w * best;
+  }
+  return gxPut(gxSave, k, sum / 36);
+}
+/* chance that the side at offset w wins a gammon in P (no contact), or -1 when it can't be counted out.
+   first: the winner is on roll */
+function gammonExact(P, w, first) {
+  const l = 26 - w;
+  if (P[l] || 15 - P[w] > GX_MAX || P[l + 25] || !boHome(P, w)) return -1;
+  const W = Array.from(P.subarray(w, w + 7)), L = Array.from(P.subarray(l, l + 25)); W[0] = L[0] = 0;
+  const live = [1]; let n = 0;   // live[n]: chance that the winner is not finished after n rolls
+  while (n < GX_ROLLS && live[n] > 0) { n++; live[n] = 1 - gxClear(W, n); if (live[n] < 1e-9) live[n] = 0; }
+  if (live[n] > 0.002) return -1;
+  live[n] = 0;
+  const f = first ? 1 : 0, p0 = live[f]; if (!p0) return 1;
+  const alive = []; for (let i = f; i < n; i++) alive.push(live[i + 1] / live[i]);
+  let out = 0; for (let j = 7; j <= 24; j++) out += L[j];
+  if (out > GX_OUT && out + 1 <= 4 * alive.length) return -1;   // too much to count out quickly
+  return 1 - p0 * gxSaved(L, alive, 0, alive.map(x => x.toFixed(9)).join());
+}
+function applyGammonExact(o, P) {
+  let g = gammonExact(P, 0, false);   // the side that just moved wins
+  if (g >= 0) { o[0] = 1; o[1] = g; o[2] = Math.min(o[2], g); o[3] = o[4] = 0; return; }
+  g = gammonExact(P, 26, true);
+  if (g >= 0) { o[0] = o[1] = o[2] = 0; o[3] = g; o[4] = Math.min(o[4], g); }
+}
 function evalAfter(P) {
   if (P[0] === 15) return outcome(P);
   const o = fixProbs(evalNet(P), P);
@@ -297,6 +378,7 @@ function evalAfter(P) {
     o[1] = Math.min(w, o[1] * kw); o[2] = Math.min(o[1], o[2] * kw);
     o[3] = Math.min(1 - w, o[3] * kl); o[4] = Math.min(o[3], o[4] * kl); o[0] = w;
   }
+  if (GX_ON && !OPTS.noGx && !contact(P)) applyGammonExact(o, P);
   return o;
 }
 function flip(o) { return Float64Array.of(1 - o[0], o[3], o[4], o[1], o[2]); }
@@ -371,6 +453,10 @@ function evalAfter2(Pafter, ctx) {
 /* two rolls ahead: the opponent's reply (chosen by static eval), then our own roll (chosen by static eval) */
 function evalAfter3(Pafter, ctx) {
   if (Pafter[0] === 15) return outcome(Pafter);
+  const was = GX_ON; GX_ON = false;   // too many positions to count each one out
+  try { return evalAfter3In(Pafter, ctx); } finally { GX_ON = was; }
+}
+function evalAfter3In(Pafter, ctx) {
   const Q = swap(Pafter), oc = oppCtx(ctx), acc = new Float64Array(5);
   for (const [a, b, w] of ROLLS) {
     const cands = genMoves(Q, a, b, false);
@@ -402,6 +488,27 @@ function evalBeforeRoll(P, ctx, depth) {
   }
   for (let i = 0; i < 5; i++) acc[i] /= 36;
   return acc;
+}
+/* How lucky a roll was: match winning chances with the best play of a-b minus the average over all rolls. */
+function rollLuck(P, a, b, ctx) {
+  let avg = 0, mine = 0; const x = Math.max(a, b), y = Math.min(a, b);
+  for (const [i, j, w] of ROLLS) {
+    let best = -1; for (const c of genMoves(P, i, j, false)) { const m = mwc(evalAfter(c.pos), ctx); if (m > best) best = m; }
+    avg += w * best; if (Math.max(i, j) === x && Math.min(i, j) === y) mine = best;
+  }
+  return mine - avg / 36;
+}
+/* The same play with the higher die first, when the order makes no difference (same position, same hits). */
+function highDieFirst(P, steps) {
+  if (steps.length !== 2 || steps[0][3] >= steps[1][3]) return steps;
+  const [[f0, t0, h0, lo], [f1, t1, h1, hi]] = steps;
+  const run = l => { let Q = P; const out = []; for (const [f, d] of l) { const r = step(Q, f, d); if (!r) return null; out.push([f, r.to, r.hit, d]); Q = r.P; } return { k: key(Q), out }; };
+  const was = run([[f0, lo], [f1, hi]]), hits = x => x.filter(s => s[2]).length; if (!was) return steps;
+  for (const l of [f1 === t0 ? [[f0, hi], [f0 - hi, lo]] : null, [[f1, hi], [f0, lo]]]) {
+    const r = l && l[1][0] > 0 ? run(l) : null;
+    if (r && r.k === was.k && hits(r.out) === hits(was.out)) return r.out;
+  }
+  return steps;
 }
 function gauss(rng) { let u = 0, v = 0; while (u === 0) u = rng(); while (v === 0) v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 
@@ -955,7 +1062,7 @@ function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
 /* distribution of the number of rolls to bear off (index n = P(exactly n rolls)) for a side with all checkers home */
 function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
-const api = { setOpts, getOpts, encode, evalNet, primeFeatures, netInputs: () => NIN, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
+const api = { gammonExact, rollLuck, highDieFirst, setOpts, getOpts, encode, evalNet, primeFeatures, netInputs: () => NIN, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
   flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;

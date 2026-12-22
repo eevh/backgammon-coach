@@ -10,7 +10,7 @@ Setup once:  pip install playwright && python -m playwright install chromium
 Run:         python tests/browser/playthrough.py                 (desktop, phone portrait, phone landscape)
              python tests/browser/playthrough.py --steps 1500 --level perfect --only desktop
 """
-import argparse, pathlib, random, re, subprocess, sys
+import argparse, os, pathlib, random, re, subprocess, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -44,6 +44,9 @@ VISIBLE = """(sels) => { const out = {}; for (const [k, sel] of Object.entries(s
   if (document.documentElement.scrollWidth > innerWidth + 1) out.page = 'scrolls sideways';
   if (document.documentElement.scrollHeight > innerHeight + 1) out.pageV = 'scrolls vertically';
   return out; }"""
+
+
+SHOTS = pathlib.Path(os.environ['BG_SHOTS']) if os.environ.get('BG_SHOTS') else None   # save screenshots of december_check here
 
 
 def run(name, opts, steps, level, seed):
@@ -285,8 +288,10 @@ def resign_offer_check():
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(PAGE)
         page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\",\"matchLength\":7}'); }")
+        # without the saved game, or the reloaded page plays on with the computer's turn while the position is swapped under it
+        forget = lambda: page.evaluate("localStorage.removeItem('bgcoach.game')")
         for cube, score, want in [(1, [0, 0], ['a gammon', '2 points', 'You 2 – 0 Computer']), (2, [2, 1], ['a gammon', '4 points', 'cube 2', 'You 6 – 1 Computer'])]:
-            page.reload(); page.wait_for_timeout(300)
+            forget(); page.reload(); page.wait_for_timeout(300)
             # you: 12 off and 3 left at home; the computer: all 15 on its 12-point, a race it can't win and a likely gammon
             page.evaluate("""([cube, score]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
                 P[0] = 12; P[1] = 2; P[2] = 1; P[26 + 12] = 15;
@@ -301,10 +306,10 @@ def resign_offer_check():
             for w in want:
                 if w not in text: errors.append(f'cube {cube}: {w!r} missing from the offer')
         # declined: no new offer for 4 computer turns (nor after a reload), then it may offer again
-        page.reload(); page.wait_for_timeout(300)
+        forget(); page.reload(); page.wait_for_timeout(300)
         setup = """() => { const B = window.__bg, S = B.S, P = new Int8Array(52);
-            P[0] = 12; P[1] = 2; P[2] = 1; P[26 + 12] = 15;
-            S.g.P = P; S.g.cube = 1; S.g.owner = -1; S.match.score = [0, 0]; S.g.phase = 'cpu'; B.cpuTurn(); }"""
+            P[0] = 12; P[1] = 2; P[2] = 1; P[26 + 9] = 1; P[26 + 6] = 14;   // it may still save the gammon, so playing on can gain more
+            B.ST.level = 'perfect'; S.g.P = P; S.g.cube = 1; S.g.owner = -1; S.match.score = [0, 0]; S.g.phase = 'cpu'; B.cpuTurn(); }"""
         def turn_offers():
             page.evaluate(setup)
             try:
@@ -322,6 +327,118 @@ def resign_offer_check():
             if not turn_offers(): errors.append('no new offer 5 turns after the decline')
         browser.close()
     print(f"{'PASS' if not errors else 'FAIL'}  desktop: the computer's resign offer names the gammon, points, cube and new score; after a decline it waits 4 turns")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+def december_check(name, opts):
+    """Resigning the match, the coach on your answer, no waiting when playing on can't gain more, the suggestion to resign,
+    the verdict in the end-of-game dialog, Double now not primary, new match = loss, progress tabs, strategy lessons."""
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(**opts)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(PAGE)
+        def fresh(level='perfect', extra=''):
+            page.evaluate("([l, x]) => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3, level: l, matchLength: 5 })); if (x) localStorage.setItem('bgcoach.stats', x); }", [level, extra])
+            page.reload(); page.wait_for_timeout(300)
+        put = """([me, cpu, score, turn, cube]) => { const B = window.__bg, S = B.S, P = new Int8Array(52);
+            for (const [k, n] of Object.entries(me)) P[+k] = n; for (const [k, n] of Object.entries(cpu)) P[26 + +k] = n;
+            S.g.P = P; S.g.opening = null; S.g.cube = cube || 1; S.g.owner = cube > 1 ? 0 : -1; S.match.score = score; S.g.dice = null; S.g.phase = turn; S.busy = false;
+            if (turn === 'cpu') B.cpuTurn(); else B.beginHumanTurn(); }"""
+        won = {'0': 12, '1': 2, '2': 1}; lost = {'12': 15}
+        shot = lambda t: page.screenshot(path=str(SHOTS / f'{name}-{t}.png')) if SHOTS else None
+        def fits(what):
+            r = page.evaluate("""() => { const d = document.getElementById('dialog'), a = d.querySelector('.acts').getBoundingClientRect();
+                return [d.scrollWidth - d.clientWidth, a.bottom - innerHeight, document.documentElement.scrollHeight - innerHeight]; }""")
+            if r[0] > 1 or r[1] > 1 or r[2] > 1: errors.append(f'{what}: does not fit {r}')
+        # the match is at stake: it resigns the match, not a point
+        fresh(); page.evaluate(put, [won, lost, [4, 0], 'cpu', 1]); page.wait_for_selector('#boardModal .rsn', timeout=8000)
+        if page.inner_text('#boardModal h2') != 'The computer resigns the match': errors.append(f"match: {page.inner_text('#boardModal h2')!r}")
+        shot('match'); fits('match resign')
+        page.click('#boardModal .btn.primary'); page.wait_for_function("() => document.querySelector('#overlay #dialog h2')", timeout=8000)
+        if 'You won the match' not in page.inner_text('#dialog'): errors.append('accepting did not win the match')
+        if page.evaluate("JSON.stringify(window.__bg.LSTATSget().levels)") != '{"perfect":{"w":1,"l":0}}': errors.append('win not counted per level')
+        # a certain gammon: declining gains nothing, so it may offer again at once; the coach comments on the answer
+        fresh(); page.evaluate(put, [won, lost, [0, 0], 'cpu', 1]); page.wait_for_selector('#boardModal .rsn', timeout=8000)
+        page.click('#boardModal button:has-text("Decline")'); page.wait_for_function("() => window.__bg.S.g.phase !== 'cpu'", timeout=8000)
+        if 'Fine to play on' not in page.evaluate("document.getElementById('coachBody').textContent"): errors.append('no verdict on declining')
+        page.evaluate(put, [won, lost, [0, 0], 'cpu', 1])
+        try: page.wait_for_selector('#boardModal .rsn', timeout=8000)
+        except Exception: errors.append('did not offer again although declining could gain nothing')
+        # a single game accepted when a gammon was very likely: a mistake, shown to the player
+        fresh('easy'); page.evaluate("() => { crypto.getRandomValues = a => { a[0] = 1; return a; }; }")   # its idea of the gammon chance is far too low
+        page.evaluate(put, [{'0': 12, '1': 2, '2': 1}, {'11': 3, '6': 3, '5': 2, '4': 3, '3': 2, '1': 2}, [0, 0], 'cpu', 1]); page.wait_for_selector('#boardModal .rsn', timeout=8000)
+        if 'a single game' not in page.inner_text('#boardModal h2'): errors.append(f"Beginner offer: {page.inner_text('#boardModal h2')!r}")
+        page.click('#boardModal .btn.primary'); page.wait_for_function("() => /Accepted too little/.test(document.getElementById('dialog').textContent)", timeout=8000)
+        shot('toolittle')
+        # you can't win and can't avoid the gammon: suggest resigning two points
+        fresh(); page.evaluate(put, [{'12': 15}, {'0': 12, '1': 2, '2': 1}, [0, 0], 'preroll', 1])
+        page.wait_for_selector('#boardModal h2', state='visible', timeout=8000)
+        if page.inner_text('#boardModal h2') != 'Resign a gammon?' or '2 points' not in page.inner_text('#boardModal .acts'): errors.append(f"suggestion: {page.inner_text('#boardModal')!r}")
+        shot('suggest'); fits('suggestion')
+        page.click('#boardModal button:has-text("Play on")'); page.wait_for_timeout(200)
+        if not page.is_visible('#bRoll'): errors.append('Play on: no Roll button')
+        page.evaluate("() => window.__bg.beginHumanTurn()"); page.wait_for_timeout(500)
+        if page.is_visible('#boardModal'): errors.append('the suggestion came back in the same game')
+        # the screenshot position: 5-5 and 6-6 still save it, so no suggestion
+        fresh(); page.evaluate(put, [{'11': 3, '6': 3, '5': 2, '4': 3, '3': 2, '1': 2}, {'0': 14, '1': 1}, [0, 2], 'preroll', 1]); page.wait_for_timeout(700)
+        if page.is_visible('#boardModal'): errors.append('suggested resigning although 5-5 and 6-6 save the gammon')
+        # a missed double: Roll anyway is the primary button
+        fresh(); race = {'6': 5, '5': 5, '4': 5}, {'8': 6, '6': 6, '5': 3}
+        page.evaluate(put, [race[0], race[1], [0, 0], 'preroll', 1]); page.wait_for_timeout(300); page.click('#bRoll')
+        page.wait_for_selector('#boardModal .acts', state='visible', timeout=8000)
+        if page.inner_text('#boardModal .btn.primary') != 'Roll anyway': errors.append(f"missed double, primary: {page.inner_text('#boardModal .btn.primary')!r}")
+        # doubling out: the coach's verdict is in the end-of-game dialog
+        fresh(); page.evaluate(put, [race[0], race[1], [0, 0], 'preroll', 1]); page.wait_for_timeout(300); page.evaluate("document.getElementById('bDouble').click()")
+        page.wait_for_selector('#overlay #dialog .endnote', timeout=10000)
+        if 'Good double' not in page.inner_text('#dialog .endnote'): errors.append('no verdict on the double in the end-of-game dialog')
+        shot('endnote'); fits('end of game')
+        # the match's error rate (not the game's) on the scale of levels, after a game and after the match
+        for score, pr, level in [([0, 0], 9.4, 'Intermediate'), ([4, 0], 1.0, 'World-class'), ([4, 0], 45.0, 'Beginner')]:
+            fresh(); page.evaluate(put, [race[0], race[1], score, 'preroll', 1]); page.wait_for_timeout(200)
+            page.evaluate("pr => { const S = window.__bg.S; Object.assign(S.stats, { dec: 50, loss: pr / 10, inacc: 4, blund: 2 }); Object.assign(S.gstats, { dec: 10, loss: 1.54 }); window.__bg.endGame(0, 1, 'resign'); }", pr)
+            page.wait_for_selector('#overlay #dialog .rscale', timeout=8000)
+            text = page.inner_text('#dialog'); on = page.inner_text('#dialog .rscale .on')
+            if on != level or f'{pr:.1f}' not in text or '77.0' in text or 'This game' in text: errors.append(f'end of game, error rate {pr}: {on!r}, {text!r}')
+            if page.evaluate("(() => { const r = document.querySelector('.rscale'); return r.scrollWidth - r.clientWidth; })()") > 1: errors.append('the scale of levels does not fit')
+            shot(f'scale-{level}'); fits(f'scale {level}')
+        fresh(); page.evaluate(put, [race[0], race[1], [0, 0], 'preroll', 1]); page.wait_for_timeout(300); page.evaluate("document.getElementById('bDouble').click()")
+        page.wait_for_selector('#overlay #dialog .endnote', timeout=10000)
+        # starting a new match halfway is a loss
+        page.click('#dialog .btn.primary'); page.wait_for_timeout(200)
+        page.evaluate("document.getElementById('btnNew').click()"); page.wait_for_timeout(200)
+        if 'counts as a loss' not in page.inner_text('#cfBox'): errors.append('New match does not say it counts as a loss')
+        page.click('#cfBox .primary'); page.wait_for_timeout(300)
+        if page.evaluate("window.__bg.LSTATSget().levels.perfect.l") != 1: errors.append('new match not counted as a loss')
+        page.evaluate("document.getElementById('btnNew').click()"); page.wait_for_timeout(200)
+        if page.evaluate("window.__bg.LSTATSget().levels.perfect.l") != 1: errors.append('a match without a roll counted as a loss')
+        # progress over time
+        days = page.evaluate("""() => { const days = {}; for (let i = 0; i < 90; i += 3) { const d = new Date(Date.now() - i * 864e5), k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            days[k] = { dec: 40, loss: 0.4 + i / 100, inacc: 3, blund: 2, tags: { hit: [i > 30 ? 4 : 2, 0.3], race: [1, 0.05] } }; }
+            return JSON.stringify({ total: { dec: 1200, loss: 25, inacc: 90, blund: 60 }, days, levels: { perfect: { w: 2, l: 3 } } }); }""")
+        fresh('perfect', days)
+        if '40%' not in page.evaluate("document.getElementById('stLuck').textContent"): errors.append('win rate missing from the panel')
+        page.evaluate("document.getElementById('stPR').click()"); page.wait_for_timeout(150)
+        for tab, want in [('Trend', 'improving'), ('Mistakes', 'Leaving shots'), ('Matches', '40%')]:
+            page.click(f'#dialog .ptabs button:has-text("{tab}")'); page.wait_for_timeout(150)
+            if want not in page.inner_text('#dialog'): errors.append(f'{tab}: {want!r} missing')
+            shot('tab-' + tab); fits(tab)
+        page.click('#dialog .acts .btn'); page.wait_for_timeout(100)
+        # strategy lessons
+        bad = page.evaluate("""() => window.__bg.STRATEGY.filter(l => { if (!l.board) return false; const P = window.__bg.rulesPos(l.board); let a = 0, b = 0, clash = false;
+            for (let i = 0; i < 26; i++) { a += P[i]; b += P[26 + i]; if (i && i < 25 && P[i] && P[51 - i]) clash = true; } return a !== 15 || b !== 15 || clash; }).map(l => l.title)""")
+        if bad: errors.append(f'strategy boards without 15 checkers a side: {bad}')
+        page.evaluate("document.getElementById('btnHelp').click()"); page.wait_for_timeout(150); shot('help'); fits('help')
+        page.click('#dialog button:has-text("Strategy")')
+        for i in range(page.evaluate('window.__bg.STRATEGY.length')):
+            page.wait_for_timeout(80); shot(f'strategy{i}'); fits(f'strategy {i + 1}')
+            page.click('#dialog .acts .primary')
+        page.wait_for_timeout(150)
+        if page.is_visible('#dialog'): errors.append('strategy did not close after the last lesson')
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: resigning the match, verdicts, suggestions, win rate, trend, strategy")
     for e in errors: print('      error:', e)
     return not errors
 
@@ -861,6 +978,7 @@ if __name__ == '__main__':
     results += [double_button_check(n, VIEWPORTS[n]) for n in names]
     results += [review_check(n, VIEWPORTS[n]) for n in names]
     results += [closed_out_check(n, VIEWPORTS[n]) for n in names]
+    results += [december_check(n, VIEWPORTS[n]) for n in names]
     if 'desktop' in names: results.append(level_offer_check())
     results += [run(n, VIEWPORTS[n], a.steps, a.level, a.seed) for n in names]
     sys.exit(0 if all(results) else 1)
