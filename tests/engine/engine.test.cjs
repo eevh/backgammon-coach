@@ -212,5 +212,50 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
     `bearing off against contact the coach and Hard play 6/3 5/3, not 5/off (coach ${now}, one roll ahead ${before})`);
 }
 
+// ---------- exact gammon chances at the end of a race ----------
+{
+  const P = new Int8Array(52); for (const [k, n] of Object.entries({ 11: 3, 6: 3, 5: 2, 4: 3, 3: 2, 1: 2 })) P[k] = n;
+  P[26] = 14; P[27] = 1;
+  const ctx = { myAway: 5, oppAway: 3, cube: 1, pc: false, centered: true, race: 'race' };
+  const now = E.evalBeforeRoll(P, ctx, 1);
+  check(Math.abs(now[3] - 34 / 36) < 1e-9, `three checkers on the 11-point, the computer one left: only 5-5 and 6-6 save the gammon (${(now[3] * 100).toFixed(1)}%)`);
+  const Q = P.slice(); Q[26] = 12; Q[27] = 2; Q[28] = 1;   // the computer to roll with three left: 1/6 doubles end it at once
+  check(Math.abs(E.evalAfter(Q)[3] - (1 / 6 + 5 / 6 * 34 / 36)) < 1e-9, 'the same one roll earlier: 95.4%');
+  // against simulation of a harder case, the loser choosing by the exact figure
+  const S0 = new Int8Array(52); for (const [k, n] of Object.entries({ 13: 1, 9: 2, 6: 6, 4: 6 })) S0[k] = n; S0[26] = 11; S0[27] = 2; S0[28] = 2;
+  const want = E.evalBeforeRoll(S0, ctx, 1)[3]; let lost = 0; const N = 1500;
+  for (let i = 0; i < N; i++) {
+    let R = S0;
+    for (;;) {
+      let best = null, bv = 2; for (const m of E.genMoves(R, die(), die(), false)) { const v = m.pos[0] ? 0 : E.gammonExact(m.pos, 26, true); if (v < bv) { bv = v; best = m.pos; } }
+      if (best[0]) break;
+      let W = E.swap(best), wb = null, wv = -1; for (const m of E.genMoves(W, die(), die(), false)) if (m.pos[0] > wv) { wv = m.pos[0]; wb = m.pos; }
+      if (wb[0] === 15) { lost++; break; }
+      R = E.swap(wb);
+    }
+  }
+  check(Math.abs(lost / N - want) < 0.04, `exact gammon chance ${want.toFixed(3)} agrees with ${N} played-out games (${(lost / N).toFixed(3)})`);
+}
+// ---------- the higher die first, when the order doesn't matter ----------
+{
+  let same = true, high = 0, n = 0, P = E.startPos();
+  for (let k = 0; k < 400; k++) {
+    const a = die(), b = die(), l = E.genMoves(P, a, b, true), m = l[Math.floor(rnd() * l.length)], st = E.highDieFirst(P, m.steps);
+    let Q = P, hits = 0; for (const [f, t, h, d] of st) { const r = E.step(Q, f, d); if (!r || r.to !== t || r.hit !== h) { same = false; break; } Q = r.P; hits += h ? 1 : 0; }
+    if (E.key(Q) !== m.key || hits !== m.steps.filter(s => s[2]).length) same = false;
+    if (st.length === 2 && a !== b) { n++; if (st[0][3] > st[1][3]) high++; }
+    P = m.pos[0] === 15 ? E.startPos() : E.swap(m.pos);
+  }
+  check(same && high / n > 0.8, `the computer's steps: higher die first in ${high} of ${n} plays, always the same position and hits`);
+  const o = E.highDieFirst(E.startPos(), [[24, 23, false, 1], [13, 7, false, 6]]);
+  check(o[0][3] === 6 && o[1][3] === 1, '24/23 13/7 with 6-1 plays the 6 first');
+}
+// ---------- luck ----------
+{
+  const ctx = { myAway: 5, oppAway: 5, cube: 1, pc: false, centered: true, race: null }, P = E.startPos(); let sum = 0;
+  for (const [a, b, w] of E.ROLLS) sum += w * E.rollLuck(P, a, b, ctx);
+  check(Math.abs(sum) < 1e-9 && E.rollLuck(P, 3, 1, ctx) > 0 && E.rollLuck(P, 4, 1, ctx) < 0, 'luck averages to zero over all rolls; 3-1 is lucky, 4-1 is not');
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
 process.exit(failures ? 1 : 0);
