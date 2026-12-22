@@ -395,8 +395,8 @@ def december_check(name, opts):
         page.wait_for_selector('#overlay #dialog .endnote', timeout=10000)
         if 'Good double' not in page.inner_text('#dialog .endnote'): errors.append('no verdict on the double in the end-of-game dialog')
         shot('endnote'); fits('end of game')
-        # the match's error rate (not the game's) on the scale of levels, after a game and after the match
-        for score, pr, level in [([0, 0], 9.4, 'Intermediate'), ([4, 0], 1.0, 'World-class'), ([4, 0], 45.0, 'Beginner')]:
+        # the match's error rate on the scale of levels after the match; after a game only the verdict in words
+        for score, pr, level in [([4, 0], 9.4, 'Intermediate'), ([4, 0], 1.0, 'World-class'), ([4, 0], 45.0, 'Beginner')]:
             fresh(); page.evaluate(put, [race[0], race[1], score, 'preroll', 1]); page.wait_for_timeout(200)
             page.evaluate("pr => { const S = window.__bg.S; Object.assign(S.stats, { dec: 50, loss: pr / 10, inacc: 4, blund: 2 }); Object.assign(S.gstats, { dec: 10, loss: 1.54 }); window.__bg.endGame(0, 1, 'resign'); }", pr)
             page.wait_for_selector('#overlay #dialog .rscale', timeout=8000)
@@ -404,6 +404,11 @@ def december_check(name, opts):
             if on != level or f'{pr:.1f}' not in text or '77.0' in text or 'This game' in text: errors.append(f'end of game, error rate {pr}: {on!r}, {text!r}')
             if page.evaluate("(() => { const r = document.querySelector('.rscale'); return r.scrollWidth - r.clientWidth; })()") > 1: errors.append('the scale of levels does not fit')
             shot(f'scale-{level}'); fits(f'scale {level}')
+        fresh(); page.evaluate(put, [race[0], race[1], [0, 0], 'preroll', 1]); page.wait_for_timeout(200)
+        page.evaluate("() => { const S = window.__bg.S; Object.assign(S.stats, { dec: 50, loss: 0.94, inacc: 4, blund: 2 }); window.__bg.endGame(0, 1, 'resign'); }")
+        page.wait_for_selector('#overlay #dialog .played', timeout=8000); text = page.inner_text('#dialog')
+        if 'Solid play so far' not in text or 'error rate' in text.lower() or page.query_selector('#dialog .rscale'): errors.append(f'after a game: {text!r}')
+        shot('aftergame'); fits('after a game')
         fresh(); page.evaluate(put, [race[0], race[1], [0, 0], 'preroll', 1]); page.wait_for_timeout(300); page.evaluate("document.getElementById('bDouble').click()")
         page.wait_for_selector('#overlay #dialog .endnote', timeout=10000)
         # starting a new match halfway is a loss

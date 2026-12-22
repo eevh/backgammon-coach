@@ -1842,14 +1842,15 @@ function statsSummaryHTML() {
   if (g.worst) h += `<p class="nums">Costliest mistake in the last game: <span class="mv">${esc(g.worst.um)}</span>, where <span class="mv">${esc(g.worst.bm)}</span> was ${g.worst.loss.toFixed(3)} better.</p>`;
   return h;
 }
-/* How well you played this match (so far), whatever the result, and what the dice did: over the match at its end, else in this game. */
+/* How well you played this match (so far), whatever the result, and what the dice did: over the match at its end, else in this game.
+   The error rate itself is only shown at the end of the match. */
 function playedHTML(won, over) {
   const st = S.stats; if (st.dec < 3) return '';
   const pr = Math.max(0, st.loss) / st.dec * 500, luck = (over ? st : S.gstats || {}).luck || 0, big = Math.abs(luck) >= 0.05;
-  const q = pr < 5 ? 'Excellent play' : pr < 8 ? 'Strong play' : pr < 12 ? 'Solid play' : pr < 18 ? 'Uneven play' : 'Plenty to improve';
+  const q = pr < 5 ? 'Excellent play' : pr < 8 ? 'Strong play' : pr < 12 ? 'Solid play' : pr < 18 ? 'Uneven play' : 'Room to improve';
   const when = over ? '' : ' this game', dice = !big ? `The dice were about even${when}.` : `The dice were ${luck > 0 ? 'on your side' : 'against you'}${when} (${luckText(luck)}).`;
   const sum = !over ? '' : !won && pr < 8 ? (luck <= -0.05 ? ' You lost this one to the dice, not to your play.' : ' You lost, but you played well.') : won && pr >= 18 ? (luck >= 0.05 ? ' You won, with help from the dice.' : ' You won, but your moves can be much better.') : '';
-  return `<div class="played ${pr < 8 ? 'hi' : pr < 18 ? 'mid' : 'lo'}"><b>${q}</b><span>Your error rate this match${over ? '' : ' so far'}: <strong>${pr.toFixed(1)}</strong></span>${ratingScale(pr)}<span>${dice}${sum}</span></div>`;
+  return `<div class="played ${pr < 8 ? 'hi' : pr < 18 ? 'mid' : 'lo'}"><b>${q}${over ? '' : ' so far'}</b>${over ? `<span>Your error rate this match: <strong>${pr.toFixed(1)}</strong></span>${ratingScale(pr)}` : ''}<span>${dice}${sum}</span></div>`;
 }
 async function endGame(winner, pts, how) {
   const g = S.g, m = S.match;

@@ -327,8 +327,9 @@ Coach and ratings
   kind per 100 decisions, last 30 days against before) and Matches & luck. `LSTATS.days` is kept 400 days, with `tags`.
 - Win rate per level (`LSTATS.levels`): starting a new match, or changing level, halfway counts as a loss, and the question says so.
 - Luck: what your rolls gained in match winning chances against the average roll, minus the computer's; the opening roll isn't counted.
-- The end of each game says how well you played, whatever the result, and what the dice did (`playedHTML`, from 3 decisions). It
-  gives the match's error rate only, never the game's, with a marker on the scale of player levels (`ratingScale`, `RATINGS`).
+- The end of each game says how well you played, whatever the result, and what the dice did (`playedHTML`, from 3 decisions). The
+  error rate, with a marker on the scale of player levels (`ratingScale`, `RATINGS`), comes only at the end of the match; after
+  a game only the words ("Solid play so far", judged over the match) and the dice.
   The full statistics summary comes only at the end of the match.
 
 Play and controls
