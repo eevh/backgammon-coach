@@ -1700,13 +1700,15 @@ async function cpuMaybeResign() {
   const race = !E.contact(g.P), hp = E.pips(g.P, 0) + 2 * (15 - g.P[0]), cp = E.pips(g.P, 26);
   const z = (cp - hp - 4) / Math.sqrt(2.26 * (cp + hp));
   if (!(race ? (z > R.z || pr[0] < R.race) : pr[0] < R.contact)) return false;
+  if (g.P[26] > 0) pr[3] = pr[4] = 0;   // it has borne off a checker: no gammon any more
   const need = away(0), blur = p => p < SURE || p > 1 - SURE ? p : p + (R.blur ? R.blur * (rng() + rng() + rng() - 1.5) * 2 : 0);
   let n = blur(pr[4]) > 0.5 ? 3 : blur(pr[3]) > 0.5 ? 2 : 1;
   while (n > 1 && (n - 1) * c >= need) n--;
   const more = n === 1 ? pr[3] : n === 2 ? pr[4] : 0, canGain = more > SURE && n * c < need;
   const extra = more >= 0.05 && canGain ? (xLevel() === 'easy' ? ' You might win more by playing on.' : ` If you play on, you win ${KIND[n + 1]} about ${pct(more)} of the time.`) : '';
   const pts = n * c, wins = pts >= need;
-  // after a declined offer, wait RESIGN_GAP computer turns before offering the same (or less) again, unless playing on can't gain more
+  // after a declined offer, wait RESIGN_GAP computer turns before offering the same (or less) again, unless playing on can't gain more:
+  // then it simply resigns
   if (canGain && g.rsnAt != null && g.cpuN - g.rsnAt <= RESIGN_GAP && pts <= g.rsnPts) return false;
   const what = wins ? 'the match' : KIND[n], kind = ['', 'Single game', 'Gammon', 'Backgammon'][n], ptxt = plural(pts, 'point');
   // what it concedes, at a glance: the points, how they add up, the three kinds with its offer marked, and the new score
@@ -1715,9 +1717,15 @@ async function cpuMaybeResign() {
   const card = wins ? `<div class="rsn match"><div class="rsnPts"><b>Match</b></div><div class="rsnHow">You win ${S.match.length}–${S.match.score[1]}</div></div>`
     : `<div class="rsn"><div class="rsnPts"><b>${pts}</b> point${pts > 1 ? 's' : ''}</div><div class="rsnHow">${esc(how)}</div>`
     + `<ol class="rsnScale" aria-label="What the computer could concede, in points">${scale}</ol>`
-    + `<div class="rsnScore">If you accept, the score becomes <b>You ${sc} – ${S.match.score[1]} Computer</b> (first to ${S.match.length}).</div></div>`;
-  logLine(1, '', wins ? 'offers to resign the match' : `offers to resign ${what} (${ptxt})`);
-  const v = await boardQuestion({ cls: 'good', title: `The computer ${wins ? 'resigns' : 'offers to resign'} ${what}`, html: card + `<p class="nums">${wins ? 'It can’t realistically win this game any more, and losing it loses the match.' : `It can no longer realistically win this game. Accept to take the points now, or decline and play on${canGain ? ' for more' : ''}.${extra}`}</p>` + PEEK_LINK + peekBar(wins ? 'The computer resigns the match. Accept?' : `The computer offers ${what}: ${ptxt}. Accept?`), buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: wins ? 'Accept and win the match' : `Accept ${ptxt}`, value: 'ok', primary: true }] });
+    + `<div class="rsnScore">${canGain ? 'If you accept, the' : 'The'} score becomes <b>You ${sc} – ${S.match.score[1]} Computer</b> (first to ${S.match.length}).</div></div>`;
+  if (!canGain) {   // playing on can't win more: nothing to decide, so it is a message
+    logLine(1, '', wins ? 'resigns the match' : `resigns ${what} (${ptxt})`);
+    await boardQuestion({ cls: 'good', title: `The computer resigns ${what}`, html: card + `<p class="nums">It can’t realistically win this game any more, and ${wins ? 'losing it loses the match' : 'you couldn’t win more by playing on'}.</p>` + PEEK_LINK + peekBar(`The computer resigns ${what}.`), buttons: [{ label: 'Continue', value: 'ok', primary: true, esc: true }] });
+    g.note = null; S.busy = false; endGame(0, pts, 'resign');
+    return true;
+  }
+  logLine(1, '', `offers to resign ${what} (${ptxt})`);
+  const v = await boardQuestion({ cls: 'good', title: `The computer offers to resign ${what}`, html: card + `<p class="nums">It can no longer realistically win this game. Accept to take the points now, or decline and play on for more.${extra}</p>` + PEEK_LINK + peekBar(`The computer offers ${what}: ${ptxt}. Accept?`), buttons: [{ label: 'Decline and play on', value: 'no', esc: true }, { label: `Accept ${ptxt}`, value: 'ok', primary: true }] });
   const li = logLine(0, '', v === 'no' ? 'decline' : 'accept');
   if (v === 'no') { g.rsnAt = g.cpuN; g.rsnPts = pts; saveGame(); }
   await rateResignAnswer(v !== 'no', pts, n, pr, li);

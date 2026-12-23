@@ -360,13 +360,15 @@ def december_check(name, opts):
         page.click('#boardModal .btn.primary'); page.wait_for_function("() => document.querySelector('#overlay #dialog h2')", timeout=8000)
         if 'You won the match' not in page.inner_text('#dialog'): errors.append('accepting did not win the match')
         if page.evaluate("JSON.stringify(window.__bg.LSTATSget().levels)") != '{"perfect":{"w":1,"l":0}}': errors.append('win not counted per level')
-        # a certain gammon: declining gains nothing, so it may offer again at once; the coach comments on the answer
-        fresh(); page.evaluate(put, [won, lost, [0, 0], 'cpu', 1]); page.wait_for_selector('#boardModal .rsn', timeout=8000)
-        page.click('#boardModal button:has-text("Decline")'); page.wait_for_function("() => window.__bg.S.g.phase !== 'cpu'", timeout=8000)
-        if 'Fine to play on' not in page.evaluate("document.getElementById('coachBody').textContent"): errors.append('no verdict on declining')
-        page.evaluate(put, [won, lost, [0, 0], 'cpu', 1])
-        try: page.wait_for_selector('#boardModal .rsn', timeout=8000)
-        except Exception: errors.append('did not offer again although declining could gain nothing')
+        # playing on can't win more (a certain gammon; or the computer has checkers off, so no gammon): a message, not a choice
+        for level in ['easy', 'perfect']:
+            for cpu, what, pts in [(lost, 'a gammon', 2), ({'0': 3, '6': 12}, 'a single game', 1)]:
+                fresh(level); page.evaluate(put, [{'0': 14, '1': 1}, cpu, [0, 0], 'cpu', 1]); page.wait_for_selector('#boardModal .rsn', timeout=8000)
+                title, acts = page.inner_text('#boardModal h2'), page.inner_text('#boardModal .acts').strip()
+                if title != f'The computer resigns {what}' or acts != 'Continue': errors.append(f'{level}, no choice: {title!r}, {acts!r}')
+                shot(f'message{pts}'); fits('resign message')
+                page.click('#boardModal .btn.primary'); page.wait_for_selector('#overlay #dialog h2', timeout=8000)
+                if page.evaluate('window.__bg.S.match.score[0]') != pts: errors.append(f'{level}: {what} did not score {pts}')
         # a single game accepted when a gammon was very likely: a mistake, shown to the player
         fresh('easy'); page.evaluate("() => { crypto.getRandomValues = a => { a[0] = 1; return a; }; }")   # its idea of the gammon chance is far too low
         page.evaluate(put, [{'0': 12, '1': 2, '2': 1}, {'11': 3, '6': 3, '5': 2, '4': 3, '3': 2, '1': 2}, [0, 0], 'cpu', 1]); page.wait_for_selector('#boardModal .rsn', timeout=8000)

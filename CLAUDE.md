@@ -363,9 +363,11 @@ Play and controls
   open or in practice (a toast says why). Forced moves and "cannot move" rows aren't clickable.
 - New match works at any moment (own confirmation layer, cancels in-flight flows).
 - Resign: single / gammon / backgammon; the computer may decline. The computer offers to resign when it can't win, conceding the
-  most likely result; when that gives you the match it resigns "the match", whatever the points. You may decline and play on.
+  most likely result; when that gives you the match it resigns "the match", whatever the points. When playing on
+  can't gain you more (a checker off so no gammon, the gammon certain, or the match won) it is a message with Continue, not a choice
+  (since 23 December 2026), and the coach has nothing to rate; otherwise you may decline and play on.
   After a decline it doesn't offer the same (or fewer) points again for 4 of its turns (`RESIGN_GAP`, `g.cpuN`/`g.rsnAt`
-  in the saved game), unless playing on can't gain you more; then it may offer again at once. Its offer names what it concedes
+  in the saved game), unless playing on can't gain you more; then it resigns at once. Its offer names what it concedes
   in the title and shows the points large, the cube, the three kinds with its offer marked, and the score if you accept.
 - The level sets how well the computer resigns (`RESIGN`, since 22 December 2026): lower levels hold on longer, misjudge the gammon
   chances (so offer too little or too much, unless the result is certain) and accept too low a resignation from you.
