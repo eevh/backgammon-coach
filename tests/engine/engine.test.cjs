@@ -200,18 +200,32 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
 
 // ---------- 9: bearing off against contact the coach looks two rolls ahead ----------
 {
+  const ctx = { myAway: 11, oppAway: 11, cube: 1, pc: false };
+  const coach = (P, a, b, o) => { E.setOpts(o); try { return E.analyzePlay(P, a, b, ctx, null).best.pos; } finally { E.setOpts({}); } };
   // gnubg bearoff_contact_s101 #9, 3-2: 5/off leaves a blot that the computer's three checkers on the 1- and 3-points hit
-  // (rollouts: 0.40 worse than 6/3 5/3); one roll ahead the coach called 5/off best
+  // (rollouts: 0.40 worse than 6/3 5/3); with the 80-unit network the coach called 5/off best one roll ahead
   const P = Int8Array.from([11, 0, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 2, 1, 3,
     0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]);
-  const ctx = { myAway: 11, oppAway: 11, cube: 1, pc: false };
-  const play = o => { E.setOpts(o); try { const m = E.analyzePlay(P, 3, 2, ctx, null).best.pos; return [m[6], m[5], m[3], m[0]].join(','); } finally { E.setOpts({}); } };
-  const now = play({}), before = play({ boc: '2ply' });
-  const hard = E.chooseMove(P, 3, 2, ctx, 'hard', rnd).pos;
-  check(now === '2,0,2,11' && before === '3,0,0,12' && hard[3] === 2,
-    `bearing off against contact the coach and Hard play 6/3 5/3, not 5/off (coach ${now}, one roll ahead ${before})`);
+  const m = coach(P, 3, 2, {}), now = [m[6], m[5], m[3], m[0]].join(','), hard = E.chooseMove(P, 3, 2, ctx, 'hard', rnd).pos;
+  check(now === '2,0,2,11' && E.key(hard) === E.key(m), `bearing off against contact the coach and Hard play 6/3 5/3, not 5/off (coach ${now})`);
+  // gnubg bearoff_contact_s202 #7, 4-3: 4/off 4/1 is better than 6/2 6/3* (gnubg 2-ply 0.07, rollouts 0.12), which the
+  // 160-unit network still prefers one roll ahead. If a new network gets this right too, look for another such position.
+  const P2 = Int8Array.from([3, 2, 3, 0, 2, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 1, 0, 4,
+    0, 0, 4, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+  const two = coach(P2, 4, 3, {}), one = coach(P2, 4, 3, { boc: '2ply' }), hard2 = E.chooseMove(P2, 4, 3, ctx, 'hard', rnd).pos;
+  check(two[4] === 0 && two[0] === 4 && one[6] === 0 && E.key(hard2) === E.key(two),
+    `two rolls ahead the coach and Hard find 4/off 4/1 (${two[0]} off), one roll ahead it plays 6/2 6/3* (${one[0]} off)`);
 }
 
+// ---------- a network with more hidden units ----------
+{
+  const b64 = fs.readFileSync(path.join(root, 'build', 'weights.b64'), 'utf8').trim(), f = new Float32Array(Uint8Array.from(Buffer.from(b64, 'base64')).buffer);
+  const nin = E.netInputs(), nh = (f.length - 5) / (nin + 6), big = nh + 40, g = new Float32Array(big * (nin + 6) + 5), P = E.startPos(), was = E.evalNet(P);
+  for (let i = 0; i < nin + 1; i++) for (let j = 0; j < big; j++) g[i * big + j] = j < nh ? f[i * nh + j] : 0.1;   // inputs and biases
+  for (let k = 0; k < 5; k++) { for (let j = 0; j < nh; j++) g[(nin + 1 + k) * big + j] = f[(nin + 1 + k) * nh + j]; g[g.length - 5 + k] = f[f.length - 5 + k]; }
+  E.loadWeights(Buffer.from(g.buffer).toString('base64')); const now = E.evalNet(P); E.loadWeights(b64);
+  check(E.netInputs() === nin && was.every((v, k) => Math.abs(v - now[k]) < 1e-9), `the hidden layer's size is read from the weights (${nh}; ${big} with idle extra units gives the same chances)`);
+}
 // ---------- exact gammon chances at the end of a race ----------
 {
   const P = new Int8Array(52); for (const [k, n] of Object.entries({ 11: 3, 6: 3, 5: 2, 4: 3, 3: 2, 1: 2 })) P[k] = n;
