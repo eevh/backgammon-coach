@@ -84,47 +84,50 @@ powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Generate  
 powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Category race     # score existing positions
 ```
 
-Baseline from 9 December 2026, with the network retrained on GNU Backgammon labels (see Architecture); the bear-off
-against contact rows and midgame_s101 from 10 December, with the search two rolls ahead there. Error rate = average
-equity loss x 500, lower is better; "matched" = chose GNU Backgammon's 2-ply best play. Seed 7 sets have 40
-positions (prime 60), s101 sets 150 (bearoff_contact_s101 100: the seed repeats after that many). The old network's
-numbers on the same positions in brackets:
+Baseline from 29 December 2026, with the 160-unit network (see Architecture). Error rate = average equity loss x 500,
+lower is better; "matched" = chose GNU Backgammon's 2-ply best play. Seed 7 sets have 40 positions (prime 60), s101 sets
+150 (prime 60, bearoff_contact 100: the seed repeats after that many). The 80-unit network of 9 December on the same
+positions in brackets (error rate only):
 
 | Category | Hard: matched / error rate | Perfect: matched / error rate |
 |---|---|---|
-| bearoff (no contact) | 38/40 / 0.3 | 40/40 / 0.0 |
+| bearoff (no contact) | 38/40 / 0.3 (0.3) | 40/40 / 0.0 (0.0) |
 | race | 19/40 / 4.0 (4.0) | 19/40 / 3.8 (3.8) |
-| race_s101 | 69/150 / 5.8 (6.3) | 69/150 / 7.1 (6.0) |
-| midgame (contact) | 28/40 / 5.2 (4.5) | 30/40 / 2.7 (2.7) |
-| midgame_s101 | 116/150 / 5.6 (6.9) | 125/150 / 2.4 (3.4) |
-| prime | 38/60 / 8.9 (25.2) | 44/60 / 4.3 (11.5) |
-| prime_s101 | 39/60 / 10.6 (21.0) | 44/60 / 6.9 (19.9) |
-| bearoff_contact | 37/40 / 0.1 (3.4) | 37/40 / 0.1 (3.4) |
-| bearoff_contact_s101 | 91/100 / 0.7 (8.7) | 90/100 / 0.8 (8.5) |
-| bearoff_contact_s202 | 91/100 / 0.7 | 91/100 / 0.7 |
-| gammon_win (race) | 16/40 / 19.5 | 13/40 / 15.6 |
-| gammon_save (race) | 12/40 / 55.1 | 9/40 / 67.7 |
+| race_s101 | 68/150 / 6.5 (5.8) | 71/150 / 7.1 (7.1) |
+| midgame (contact) | 29/40 / 2.8 (5.2) | 29/40 / 2.4 (2.7) |
+| midgame_s101 | 123/150 / 3.5 (5.6) | 131/150 / 1.0 (2.4) |
+| prime | 36/60 / 6.3 (8.9) | 46/60 / 2.5 (4.3) |
+| prime_s101 | 46/60 / 3.6 (10.6) | 52/60 / 1.5 (6.9) |
+| bearoff_contact | 37/40 / 0.1 (0.1) | 37/40 / 0.1 (0.1) |
+| bearoff_contact_s101 | 93/100 / 0.3 (0.7) | 94/100 / 0.3 (0.8) |
+| bearoff_contact_s202 | 95/100 / 0.2 (0.7) | 95/100 / 0.2 (0.7) |
+| gammon_win (race) | 16/40 / 17.0 (19.5) | 13/40 / 12.2 (15.6) |
+| gammon_save (race) | 12/40 / 57.3 (55.1) | 10/40 / 58.2 (67.7) |
 
-Head to head (`tools/train/match.cjs`, Hard against Hard, cubeless money, 16,000 games in pairs with the same dice) the
-new network wins +0.046 +- 0.010 points per game against the old one. `sh tools/train/evaluate.sh [weights.b64]` runs
-the checks below for a network (all sets, rollout scoring, 4-0 score, cube) in a few minutes; `BG_WEIGHTS=<file.b64>`
-makes the scoring scripts use another network.
+Head to head (`tools/train/match.cjs`, Hard against Hard, cubeless money, 48,000 games in pairs with the same dice) the
+160-unit network wins +0.080 +- 0.006 points per game against the 80-unit one, which won +0.046 +- 0.010 against the
+original (16,000 games). `sh tools/train/evaluate.sh [weights.b64]` runs the checks below for a network (all sets,
+rollout scoring, 4-0 score, cube) in a few minutes; `BG_WEIGHTS=<file.b64>` makes the scoring scripts use another network.
 
 Don't call an engine change an improvement unless these numbers (on the same seeds, or more positions) improve.
 
 **Gammon races need rollouts, not 2-ply.** GNU Backgammon's n-ply ratings of race positions with a gammon at stake
 swing wildly between plies (one play's gammon loss: 0.90 at 0-ply, 0.42 at 2-ply, 0.88 at 3-ply), so the two
 gammon rows above mostly measure gnubg's noise. Judged by rollouts (324 games per play, same dice for every play of a
-position, gnubg 0-ply play; 1-ply play gives the same verdicts within about 2 points), the same positions score (old
-network in brackets; a few s101 picks were not rolled out, hence /138):
+position, gnubg 0-ply play; 1-ply play gives the same verdicts within about 2 points), the same positions score (160-unit
+network, 80-unit one in brackets, 29 December 2026; a few picks were not rolled out, hence /146):
 
 | Category (rollout referee) | Hard: matched / error rate | Perfect: matched / error rate |
 |---|---|---|
-| gammon_win | 20/40 / 4.8 (6.1) | 21/40 / 6.2 (8.5) |
-| gammon_win_s101 | 82/138 / 3.6 (4.1) | 80/138 / 3.2 (3.0) |
-| gammon_save | 22/40 / 5.0 (3.7) | 25/40 / 3.3 (2.8) |
-| gammon_save_s101 | 88/150 / 5.1 (5.0) | 93/150 / 4.4 (4.4) |
-| prime, coach (seeds 7 / 101, rolled-out positions) | | 16.2 / 12.0 (31.6 / 42.3) |
+| gammon_win | 21/40 / 6.1 (4.9) | 20/40 / 6.9 (6.2) |
+| gammon_win_s101 | 94/148 / 3.1 (3.9) | 81/146 / 4.4 (3.5) |
+| gammon_save | 21/40 / 4.3 (5.0) | 23/40 / 3.2 (3.4) |
+| gammon_save_s101 | 85/150 / 6.6 (5.1) | 87/150 / 4.1 (4.5) |
+| prime (47 rolled-out positions) | 24/44 / 13.5 (14.7) | 31/45 / 7.6 (7.8) |
+| prime_s101 (44 rolled-out positions) | 31/43 / 8.5 (12.8) | 34/43 / 8.4 (11.9) |
+
+Compared position by position, the gammon races did not change: 160 minus 80 units is +0.4 +- 0.4 for Hard and about +0.2
++- 0.5 for Perfect over all four sets.
 
 Rollout noise is about 2 points of error rate on 40 positions, so confirm any gain on a second seed (e.g. `_s101`, 150
 positions); a variant tuned on seed 7 alone has fooled us before. Tools (Windows; the scripts find gnubg-cli.exe):
@@ -134,12 +137,13 @@ node tests/gnubg/make_positions.cjs <category> 150 101          # extra seed -> 
 powershell -ExecutionPolicy Bypass -File tests\gnubg\run_windows.ps1 -Script oracle.py   # gnubg 2-ply rating of every play
 node tests/gnubg/eval_variants.cjs <set,...> hard,perfect        # score against that 2-ply rating, in seconds
 node tests/gnubg/rollouts.cjs <set> [N] [variants]              # roll out the plays that matter (~30 min per 40 positions)
+BG_PICKS_ONLY=all node tests/gnubg/rollouts.cjs <set> 999 hard,perfect,coach   # only the plays a new network picks (do this before comparing)
 node tests/gnubg/eval_variants.cjs <set,...> hard,perfect --rollout   # score against the rollouts
 ```
 
 Variants also include `coach` (the play the coach calls best), `gnubg` (gnubg's 2-ply best) and `perfect-money` /
 `coach-money` (ignoring the score). `eval_variants.cjs ... --ctx='{"myAway":1,"oppAway":5,"pc":true}'` chooses and judges
-at a match score (by match winning chances from gnubg's probabilities). At 4-0 in a 5-point match (Crawford) the coach
+at a match score (by match winning chances from gnubg's probabilities). With the 80-unit network, at 4-0 in a 5-point match (Crawford) the coach
 switches to the safe play in 5 of the 10 positions where gnubg does (score-blind: 2), so the score is used, though it
 still goes for gammons a bit too often there. rollout.py handles contact since 9 December 2026 (before, it dropped hit
 checkers: race rollouts were unaffected, contact rollouts from before then are invalid).
@@ -147,7 +151,7 @@ checkers: race rollouts were unaffected, contact rollouts from before then are i
 Engine variants are switched with `setOpts` (see `tests/gnubg/variants.cjs`; ad-hoc `name=perfect:{"opt":value}`), and
 `BG_PICKS_ONLY=1 node tests/gnubg/rollouts.cjs <set> 999 a,b` rolls out only the plays where variants a and b differ.
 gnubg's Python interface leaks memory: a process dies after about 30 rollouts, so rollouts.cjs starts fresh processes
-in rounds of 15.
+in rounds of 3 rollouts each. Memory is the limit on parallel processes (300-500 MB each), not the processor.
 
 **Cube decisions.** The coach and Perfect evaluate cube decisions two rolls ahead (`evalBeforeRoll` depth 2), Hard
 one roll ahead. Positions from Medium self-play at 5- and 9-point match scores, cube centered or owned by the player on
@@ -161,22 +165,22 @@ node tests/gnubg/eval_cube.cjs contact,contact_s101,race,race_s101 [--depth=1] [
 
 gnubg's cube verdicts are stable here (2- and 3-ply agree on 191-198 of 200), so it is a sound referee. score_cube.py
 also stores gnubg's cubeless 2-ply probabilities, to tell evaluation errors from cube-model errors. Baseline from
-9 December 2026 with the retrained network (seeds 7 and 101: 200 positions each, seed 202: 1000; error rate = average
+29 December 2026 with the 160-unit network (seeds 7 and 101: 200 positions each, seed 202: 1000; error rate = average
 equity loss x 500, take decisions scored in every position), coach and Perfect (two rolls ahead) / Hard (one roll
-ahead); the old network in brackets:
+ahead); the 80-unit network in brackets:
 
 | Set | Double error rate, seeds 7 / 101 / 202 | Take error rate, seeds 7 / 101 / 202 |
 |---|---|---|
-| contact, coach and Perfect | 5.0 / 4.2 / 5.6 (5.7 / 10.8 / 10.3) | 0.7 / 4.7 / 5.1 (2.8 / 16.3 / 17.1) |
-| contact, Hard | 4.4 / 2.7 / 6.5 (6.9 / 9.0 / 11.3) | 1.6 / 3.2 / 6.1 (5.3 / 22.4 / 18.7) |
-| race, coach and Perfect | 2.5 / 7.6 / 4.8 | 0.7 / 7.0 / 2.5 |
-| race, Hard | 2.8 / 7.5 / 6.2 | 0.9 / 10.8 / 4.0 |
+| contact, coach and Perfect | 3.8 / 4.1 / 5.6 (5.0 / 4.2 / 5.6) | 0.7 / 3.1 / 2.5 (0.7 / 4.7 / 5.1) |
+| contact, Hard | 3.1 / 4.5 / 5.5 (4.4 / 2.7 / 6.5) | 0.6 / 2.9 / 4.6 (1.6 / 3.2 / 6.1) |
+| race, coach and Perfect | 2.5 / 7.6 / 4.8 (same) | 0.7 / 7.0 / 2.5 (same) |
+| race, Hard | 2.8 / 7.5 / 6.2 (same) | 0.9 / 10.8 / 4.0 (same) |
 
 Doubling with contact since 11 December 2026, when the "too good" margin was capped at what the gammon chances are
 worth (before: 5.7 / 6.6 / 7.9 coach and Perfect, 6.1 / 5.7 / 8.6 Hard; it called a near-certain win with no gammon
 chances "too good to double"). Before `CONTACT_CUBE` contact doubling was 13.8 / 18.8 (seeds 7 / 101). With gnubg's own cubeless probabilities the
 same cube formulas make few take errors (contact 1.3 / 5.2 / 3.5), so the take errors that were left came from the
-network's winning chances; the retrained network brought them close to that floor. Race cube decisions use the race
+network's winning chances; the retrained networks brought them close to that floor. Race cube decisions use the race
 model, not the network's winning chances, so they didn't change.
 
 ## Architecture of the game
@@ -185,17 +189,23 @@ model, not the network's winning chances, so they didn't change.
 - Position: `Int8Array(52)`. `[0..25]` is the side to move, `[26..51]` the opponent, each in its own numbering:
   index 0 = borne off, 1..24 = points (moving towards 0), 25 = bar. The computer's point j is the human's point 25 - j.
 - `genMoves` returns unique resulting positions with their steps; it enforces "use both dice / the larger die".
-- Evaluation: a neural network, 209 inputs, 80 hidden, 5 outputs (win, win gammon, win backgammon, lose gammon, lose
+- Evaluation: a neural network, 209 inputs, 160 hidden, 5 outputs (win, win gammon, win backgammon, lose gammon, lose
   backgammon) for the side that just moved. `encode` builds the inputs: 201 board inputs, plus 8 prime and timing
   inputs (`primeFeatures`: per side the longest prime with enemy checkers behind it, the checkers it holds, timing,
   escape rolls of the rearmost checker). Weights are `src/weights.b64`, inlined as the string `window.BG_WEIGHTS`
-  (Float32: W1 209x80, B1 80, W2 5x80, B2 5); `loadWeights` reads the input count from their length, so 201-input
-  weights still work. History: TD self-play (about 530,000 games, 201 inputs, trainer lost), then on 9 December 2026
+  (Float32: W1 209x160, B1 160, W2 5x160, B2 5); `loadWeights` reads the number of inputs (209 or 201) and hidden units
+  from their length, so other sizes work without code changes. History: TD self-play (about 530,000 games, 201 inputs, trainer lost), then on 9 December 2026
   trained further on 377,000 contact positions labelled by GNU Backgammon 2-ply (`tools/train`, below), which cut its
   error in winning chances against gnubg from about 0.06 to 0.02 on held-out positions, while 99,000 race positions
-  kept the old network's values. It is about 15% slower.
-- Training (`tools/train`; data in the gitignored `tools/train/data/`, where the old network is kept as
-  `weights_v1_201.b64`, not in git):
+  kept the old network's values (80 hidden units). On 29 December 2026 replaced by a network with 160 hidden units, trained
+  on 2.2 million contact positions (those plus 1.8 million new ones): error in winning chances on held-out positions
+  0.023 -> 0.015. It is 1.7 times slower: in the browser Perfect's midgame move takes ~30 ms (was ~20), the coach's cube
+  evaluation ~170 ms (was ~100, on this laptop; on a slow phone, simulated at about 7 times slower, ~1.2 s, at worst
+  ~2.2 s). 256 units won a little more (+0.097 head to head) but is 2.5 times slower, 80 units with the same new data
+  +0.037, 160 units from random weights instead of the old network's +0.066.
+- Training (`tools/train`; data in the gitignored `tools/train/data/`, where the older networks are kept as
+  `weights_v1_201.b64` and `weights_v2_209x80.b64`, and those of 28 December in `run1/`; not in git). The 80-unit one step by
+  step:
   `node tools/train/make_data.cjs <prefix> 3000 8000 11` (self-play and prime positions after a play, ~90 s),
   `node tools/train/label.cjs <prefix>_contact.json <prefix>_contact_2ply.json 2` (gnubg 2-ply, 7 processes, ~30 min),
   `node tools/train/add_races.cjs <prefix> <prefix2> <gammon position files>` (adds races where a gammon is at stake;
@@ -205,6 +215,12 @@ model, not the network's winning chances, so they didn't change.
   `match.cjs`. 6 epochs gained less (+0.011 head to head); without the 8 extra inputs, nothing (-0.007). Without the
   gammon races (first try, +0.038 head to head), the network's gammon-loss estimate in races where a gammon is at
   stake drifted by 0.044 and gammon_save play got worse (rollouts, s101: Perfect 6.5 instead of 4.4).
+  The 160-unit one in one go, with `node tools/train/overnight.cjs <run folder>` (12.4 hours on this laptop; resumable with the
+  same command): it makes and labels five new sets, trains several sizes (then 80, 160, 256 and 160 from random weights), scores each
+  against gnubg and plays 48,000 games each against the shipped network; results in `<run folder>/summary.txt`. More hidden units
+  only help when they start as slightly changed copies of the old ones (`train.cjs --init=split`, the default) or from random
+  weights (`--init=fresh`): added with random inputs and no say in the outputs they stayed idle. Its rollout scores leave
+  out plays never rolled out, which flatters or hurts a new network: run `rollouts.cjs` for its picks before comparing.
 - Corrections on top of the network: a race model (`raceG`/`raceWin`, fitted to Tom Keith's 50,000 rolled-out
   race positions), gammon calibration for contact positions (`GAMMON_CAL`, fitted to GNU Backgammon rollouts),
   opening book and reply book (GNU Backgammon rollouts), and the exact one-sided bear-off database
@@ -225,11 +241,11 @@ model, not the network's winning chances, so they didn't change.
   contact (`bearoffContact`, `deepBoc`), where it searches like Perfect (in the worker); Perfect re-ranks the best
   candidates one opponent roll ahead (2-ply) and uses the bear-off database. Bearing off against contact, Perfect,
   Hard and the coach look two rolls ahead instead (`evalAfter3` via `evalDeep`: the opponent's reply, then the next
-  roll of the side that moved; ~130 ms, up to ~500 ms). One roll ahead missed which blots get hit (since 10 December
+  roll of the side that moved; ~120 ms in the browser, up to ~200 ms in a sample of 10). One roll ahead missed which blots get hit (since 10 December
   2026; rollouts of the disputed plays: error rate 4.9 -> 4.6, 32.7 -> 9.1, 26.6 -> 8.9 on seeds 7 / 101 / 202;
   `setOpts({boc: '2ply'})` gives the old search). For the cube (`cubeDepth`) Hard looks one roll ahead, Perfect two
   (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when the human's turn begins
-  and when the computer doubles, so the answer is usually ready; it takes ~50 ms, up to ~450 ms).
+  and when the computer doubles, so the answer is usually ready; it takes ~170 ms, up to ~320 ms).
 - Coach analysis: `analyzePlay` (2-ply ranking, 3-ply bearing off against contact), `rollDetail`/`rollStories`
   (which opponent rolls punish the played move), `explainMove` (rule-based "general principles").
 
@@ -405,15 +421,13 @@ Play and controls
 - Prime positions were the weakest checker play (`make_positions.cjs prime`: a 5- or 6-point prime holding one or two
   of the computer's checkers, short timing): with the old network the coach scored 11.5 and 20.4 against gnubg 2-ply (seeds
   7 / 101), breaking the prime to stay safe where keeping it and leaving shots is right, and it rated gnubg's correct
-  play a blunder in 13 of 39 disputed positions. The retrained network scores 5.3 and 3.1 (rollouts: 16.2 / 12.0, was
-  31.6 / 42.3), still above the midgame error rate; it calls the rollout-confirmed play a blunder in 1 of 20 disputed
-  positions (a near tie). The rule-based explanations still say nothing about keeping a prime.
-- Midgame checker play improved only a little with the retrained network (Perfect 2.7 vs 2.7 on seed 7, 3.0 vs 3.4 on
-  s101; Hard 5.2 vs 4.5 and 6.3 vs 6.9). Labels from gnubg 3-ply or rollouts, and more middle-game positions, are the
-  next things to try.
+  play a blunder in 13 of 39 disputed positions. The 80-unit network scored 5.3 and 3.1, the 160-unit one 2.5 and 1.5
+  (by rollouts: see the rollout table). The rule-based explanations still say nothing about keeping a prime.
+- Midgame checker play hardly improved with the 80-unit network, but did with the 160-unit one and more positions (Perfect
+  2.4 / 1.0, Hard 2.8 / 3.5 on seeds 7 / 101). Labels from gnubg 3-ply or rollouts are the next thing to try.
 - Take decisions with contact were the weakest cube decisions (error rate 16-17 on seeds 101 and 202) because of the
-  network's winning chances; with the retrained network 4.7 / 5.1. `GAMMON_CAL` was fitted to the old network; turning
-  it off with the new one (`setOpts({noGcal: true})`) is slightly worse, so it stays.
+  network's winning chances; with the 80-unit network 4.7 / 5.1, with the 160-unit one 3.1 / 2.5. `GAMMON_CAL` was fitted to the first network; turning
+  it off with the 80-unit one (`setOpts({noGcal: true})`) is slightly worse, so it stays.
 - `make_positions.cjs` multiplies its random seed in plain doubles, which loses bits and repeats positions in large
   sets (the 300/500-position s202 sets have duplicates; the 40- and 150-position sets do not).
   make_cube_positions.cjs uses `Math.imul`; changing make_positions.cjs would change the baseline positions, so it
@@ -425,7 +439,7 @@ Play and controls
 
 ## Ideas for next steps
 
-- Improve the network further: gnubg 3-ply or rollout labels, more middle-game and gammon-race positions, more hidden
-  units or separate race/contact nets, measuring every step with `tools/train/evaluate.sh` and `match.cjs`.
+- Improve the network further: gnubg 3-ply or rollout labels, more gammon-race positions, separate race/contact nets, a faster
+  `evalNet` (WebAssembly) so that 256 units becomes affordable, measuring every step with `tools/train/evaluate.sh` and `match.cjs`.
 - Rollouts in a worker for close decisions on Perfect and for the coach.
 - Optionally wrap as an Android app (WebView, built by GitHub Actions).

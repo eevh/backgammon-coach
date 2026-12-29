@@ -3,9 +3,11 @@
    index 0 = borne off, 1..24 points (moving toward 0), 25 = bar. */
 (function (root) {
 'use strict';
-const NBASE = 201, NFEAT = 8, NH = 80, NOUT = 5;
+const NBASE = 201, NFEAT = 8, NOUT = 5;
+let NH = 80;      // hidden units; read from the weights
 let NIN = NBASE;   // 201, or 209 for a network trained with the prime/timing inputs (primeFeatures); read from the weights
 let W1 = null, B1 = null, W2 = null, B2 = null;
+let ACC = new Float64Array(NH), HID = new Float64Array(NH);
 
 function loadWeights(b64) {
   let bin;
@@ -14,9 +16,10 @@ function loadWeights(b64) {
     for (let i = 0; i < s.length; i++) bin[i] = s.charCodeAt(i);
   } else bin = new Uint8Array(Buffer.from(b64, 'base64'));
   const f = new Float32Array(bin.buffer, 0, bin.byteLength >> 2);
-  const nin = (f.length - NH - NOUT * NH - NOUT) / NH;
-  if (nin !== NBASE && nin !== NBASE + NFEAT) throw new Error('weights have ' + nin + ' inputs');
-  NIN = nin;
+  const nin = [NBASE + NFEAT, NBASE].find(n => (f.length - NOUT) % (n + 1 + NOUT) === 0);   // no size under 207 hidden units fits both
+  if (!nin) throw new Error('weights of ' + f.length + ' numbers fit no network');
+  NIN = nin; NH = (f.length - NOUT) / (nin + 1 + NOUT);
+  if (ACC.length !== NH) { ACC = new Float64Array(NH); HID = new Float64Array(NH); }
   let o = 0;
   W1 = f.slice(o, o += NIN * NH); B1 = f.slice(o, o += NH);
   W2 = f.slice(o, o += NOUT * NH); B2 = f.slice(o, o += NOUT);
@@ -174,7 +177,7 @@ function primeFeatures(P, X, at) {
     X[at + 4 * k + 3] = esc / 36;
   }
 }
-const X = new Float32Array(NBASE + NFEAT), ACC = new Float64Array(NH), HID = new Float64Array(NH);
+const X = new Float32Array(NBASE + NFEAT);
 /* the network's inputs for P (a position right after a play), into X; also used by the trainer (tools/train) */
 function encode(P, X, nin) {
   X.fill(0);
@@ -196,10 +199,11 @@ function encode(P, X, nin) {
 }
 function evalNet(P) {
   encode(P, X);
+  const NH = ACC.length, W1_ = W1, ACC_ = ACC;
   for (let j = 0; j < NH; j++) ACC[j] = B1[j];
   for (let i = 0; i < NIN; i++) {
     const v = X[i];
-    if (v !== 0) { const off = i * NH; for (let j = 0; j < NH; j++) ACC[j] += v * W1[off + j]; }
+    if (v !== 0) { const off = i * NH; for (let j = 0; j < NH; j++) ACC_[j] += v * W1_[off + j]; }
   }
   for (let j = 0; j < NH; j++) HID[j] = 1 / (1 + Math.exp(-ACC[j]));
   const o = new Float64Array(5);
