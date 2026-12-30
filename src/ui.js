@@ -1133,15 +1133,19 @@ const PER_TYPE = 15, ROUND = 5;
 const TAG_NAMES = { hit: 'Leaving shots the computer hits', double: 'Leaving two blots to be hit', dance: 'Letting the computer in from the bar',
   point: 'Letting the computer make key points', escape: 'Letting the computer’s back checkers escape', misshit: 'Missing a hit', makept: 'Not making key points',
   broke: 'Breaking points you had made', keepprime: 'Breaking your prime', prime: 'Not building a prime', race: 'Racing and bearing off', stack: 'Stacking checkers', gammon: 'Gammon risk',
-  positional: 'Positional judgement' };
+
+  deep: 'Playing checkers too deep', back: 'Leaving back checkers behind', flex: 'Leaving few good rolls for your next turn', positional: 'Positional judgement' };
 function tagFor(x) {
   if (x.primeLeads) return 'keepprime';
   if (x.stories.length) return x.stories[0].kind;
+  if (x.whyLeads) return WHY_TAG[x.why.kind];
   const r = x.general[0] || '';
   if (/^The stronger play hits|^Don’t hold on .* to hit/.test(r)) return 'misshit';
   if (/^The stronger play keeps a \d-point prime|^Keep /.test(r)) return 'keepprime';
   if (/builds a \d-point prime/.test(r)) return 'prime';
   if (/^The stronger play makes|^Don’t hold on /.test(r)) return 'makept';
+  if (/sends a checker deep/.test(r)) return 'deep';
+  if (/escapes a back checker/.test(r)) return 'back';
   if (/breaks your|gives up your anchor/.test(r)) return 'broke';
   if (/race|bear off/i.test(r)) return 'race';
   if (/piles|Stacked/.test(r)) return 'stack';
@@ -1403,7 +1407,16 @@ function buildExplanation(an, ts) {
     if (broken) for (let i = general.length - 1; i >= 0; i--) if (same(general[i])) general.splice(i, 1);
     general.splice(broken && pr.hits && /^The stronger play hits/.test(general[0] || '') ? 1 : 0, 0, primeText(pr, u, b));
   }
-  return { stories: rs.stories, general: general.slice(0, rs.stories.length ? 2 : 3), prime: pr, primeLeads };
+  // nothing concrete so far (no roll of the computer's, no rule, or only the gammon chances, which say what but not why)
+  const isVague = r => /^The difference is positional|raises your risk of losing a gammon|keeps more gammon chances|accepts more risk|^In a pure race the goal/.test(r);
+  const vague = !rs.stories.length && !pr && isVague(general[0] || '');
+  const why = vague ? E.whyStory(ts.start, { pos: u.pos, probs: u.probs2 }, { pos: b.pos, probs: b.probs2 }) : null;
+  if (why) {
+    if (/^The difference is positional|^In a pure race the goal/.test(general[0])) general.shift();
+    general.unshift(whyText(why));
+    for (let i = general.length - 1; i > 0; i--) if (/^In a pure race(, bear off| the goal)/.test(general[i]) || why.kind === 'deep' && /sends a checker deep/.test(general[i])) general.splice(i, 1);
+  } else if (vague) { const k = general.findIndex(r => !isVague(r)); if (k > 0) general.unshift(general.splice(k, 1)[0]); }   // a plain rule before the gammon chances
+  return { stories: rs.stories, general: general.slice(0, rs.stories.length ? 2 : 3), prime: pr, primeLeads, why, whyLeads: !!why };
 }
 /* ---------- keeping a prime (E.primeStory) ---------- */
 const runName = r => `${r.hi}- to ${r.lo}-points`;
@@ -1433,6 +1446,45 @@ function primePlain(pr, u, b) {
 function primeTerse(pr) {
   if (!pr || pr.kind === 'release') return '';
   return `Prime ${pr.user.len} long, stronger play ${pr.best.len}${pr.escU > pr.escB ? `; escapes ${pr.escU}/36, stronger play ${pr.escB}/36` : ''}`;
+}
+/* ---------- a plain difference between the two plays (E.whyStory), when nothing else says why ---------- */
+const WHY_TAG = { off: 'race', home: 'race', blot: 'hit', deep: 'deep', board: 'makept', out: 'back', make: 'flex' };
+const times = n => n === 1 ? 'one checker' : `${n} checkers`;
+function whyText(w) {
+  if (w.kind === 'off') return `The stronger play takes ${times(w.b)} off, yours ${w.u ? 'only ' + times(w.u) : 'none'}. Bearing off comes first when it costs you nothing.`;
+  if (w.kind === 'home') return `Bring your outside checkers home first: the stronger play uses ${w.n} more ${w.n === 1 ? 'pip' : 'pips'} for that, while yours ${w.n === 1 ? 'spends it' : 'spends them'} inside your home board. ` +
+    (w.save ? 'You can’t bear off until every checker is home, and one checker off saves the gammon.' : 'You can’t bear off until every checker is home, so moves inside your home board are mostly wasted now.');
+  if (w.kind === 'blot') return `Think of your next roll: after your play ${w.u} of your 36 rolls force you to leave a checker alone, after the stronger play ${w.b || 'none'}${w.b ? '' : ' do'}. While the computer can still hit you, clear your points safely.`;
+  if (w.kind === 'deep') return w.n > 2 ? `Your move puts another checker on your ${w.pt}-point, which now holds ${w.n}. Two are enough to hold a point; ${w.n === 3 ? 'the third is out of play that deep, where it' : 'the others are out of play that deep, where they'} can’t help you block or make new points.`
+    : `Your move plays a checker deep, to your ${w.pt}-point. It is out of play there: checkers never move back, so it can’t help you make better points any more.`;
+  if (w.kind === 'board') return `The stronger play leaves you with ${w.b} points in your home board, yours with ${w.u}. Each one makes it harder for a checker you hit to come back in, and gives your own checkers a safe place to land.`;
+  if (w.kind === 'out') return `Think of your next roll: after the stronger play, ${w.b} of your 36 rolls can bring a back checker out of the computer’s home board, after yours ${w.u || 'none'}. The longer they wait, the harder it gets.`;
+  return `Think of your next roll: after the stronger play, ${w.b} of your 36 rolls can make a useful new point, after yours ${w.u || 'none'}. Place your spare checkers so that many rolls work well.`;
+}
+/* the same for a beginner */
+function whyPlain(w) {
+  if (w.kind === 'off') return `The better play takes ${times(w.b)} off the board; yours takes off ${w.u ? 'only ' + times(w.u) : 'none'}.`;
+  if (w.kind === 'home') return `You can only start taking checkers off when all of them are in your home board. The better play brings the ones outside closer; yours moves checkers that were already home.${w.save ? ' Taking one off in time saves you from losing double points.' : ''}`;
+  if (w.kind === 'blot') return `After your play, ${w.u} of your 36 possible rolls next turn force you to leave a checker alone, where it can be hit. After the better play, ${w.b ? 'only ' + w.b : 'none'}${w.b ? '' : ' do'}.`;
+  if (w.kind === 'deep') return w.n > 2 ? `You put checker number ${w.n} on your ${w.pt}-point. Two are enough to keep that point; the extra ones have almost nowhere left to go.`
+    : `You moved a checker almost to the end of the board, to your ${w.pt}-point. Checkers can’t move back, so it can’t do much for you there.`;
+  if (w.kind === 'board') return `After the better play you hold ${w.b} points in your home board; after yours ${w.u}. The more you hold, the harder it is for the computer to come back in when you hit it.`;
+  if (w.kind === 'out') return `Your back checkers need to get away. After the better play, ${w.b} of your 36 possible rolls next turn can bring one out; after yours ${w.u ? 'only ' + w.u : 'none'}.`;
+  return `After the better play, ${w.b} of your 36 possible rolls next turn can make a new point; after yours ${w.u ? 'only ' + w.u : 'none'}.`;
+}
+function whyTerse(w) {
+  if (w.kind === 'off') return `Checkers off ${w.u}, stronger play ${w.b}`;
+  if (w.kind === 'home') return `Pips used to bring checkers home: ${w.n} fewer than the stronger play`;
+  if (w.kind === 'blot') return `Next roll leaves a blot ${w.u}/36, stronger play ${w.b}/36`;
+  if (w.kind === 'deep') return w.n > 2 ? `Checker ${w.n} on your ${w.pt}-point: out of play` : `Checker on your ${w.pt}-point: out of play`;
+  if (w.kind === 'board') return `Home points ${w.u}, stronger play ${w.b}`;
+  if (w.kind === 'out') return `Next roll gets a back checker out ${w.u}/36, stronger play ${w.b}/36`;
+  return `Next roll makes a point ${w.u}/36, stronger play ${w.b}/36`;
+}
+/* Expert: numbers only, so nothing for a buried checker */
+function whyLine(w) {
+  return !w || w.kind === 'deep' || w.kind === 'home' ? '' : w.kind === 'off' ? `Off ${w.u} vs ${w.b}` : w.kind === 'board' ? `Home points ${w.u} vs ${w.b}`
+    : `${w.kind === 'blot' ? 'Next roll leaves a blot' : w.kind === 'out' ? 'Next roll gets a back checker out' : 'Next roll makes a point'} ${w.u}/36 vs ${w.b}/36`;
 }
 function explanationHTML(x, chip, gHead) {
   let h = '';
@@ -1471,6 +1523,7 @@ function shotsOf(det) { return det ? det.reduce((t, r) => t + (r.ev.hits.length 
 function rollsOf36(n) { return `${n} of its 36 rolls${n >= 19 ? ', more often than not' : n >= 9 ? `, about one time in ${Math.round(36 / n)}` : ''}`; }
 function plainReason(x, an) {
   if (x.primeLeads) return primePlain(x.prime, an.user, an.best);
+  if (x.whyLeads) return whyPlain(x.why);
   const st = x.stories[0];
   if (!st) return x.general[0] ? esc(x.general[0]) : 'The better play leaves you in a stronger position for the next few turns.';
   const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
@@ -1490,6 +1543,14 @@ const TIPS = {
   dance: 'When the computer has a checker on the bar, making points in your home board keeps it stuck there.',
   point: 'Don’t make it easy for the computer to build points: each one blocks your checkers.',
   escape: 'Keep the computer’s back checkers trapped behind your points; once they get away, your advantage shrinks.' };
+const WHY_TIPS = {
+  off: 'Once all your checkers are home, take one off whenever you can do it safely.',
+  home: 'In a race, first bring every checker into your home board, using as little of the dice as you can inside it.',
+  blot: 'While the computer can still hit you, clear your points from the back and try to keep an even number of checkers on the last two.',
+  deep: 'Keep your checkers in front of the computer’s back checkers, where they block, for as long as you can.',
+  board: 'Points in your home board pay off later: every checker you hit has to get past them.',
+  out: 'Start moving your back checkers early, before the computer builds a wall in front of them.',
+  make: 'Before you finish your move, look ahead: which rolls would be good for you next turn? Leave yourself many of them.' };
 function plainNums(u, b) {
   const [uw, bw] = [u.probs2[0], b.probs2[0]], [ul, bl] = [u.probs2[3], b.probs2[3]], [ug, bg] = [u.probs2[1], b.probs2[1]];
   if (bw - uw >= 0.01 || (bl - ul < 0.01 && ug - bg < 0.01)) return `Your chance to win this game: ${pct0(uw)} instead of ${pct0(bw)}.`;
@@ -1511,6 +1572,7 @@ function terseLines(x, an, chip) {
     return `Escapes a back checker ${st.n}/36: ${R}`;
   });
   if (pt) ls.splice(x.primeLeads ? 0 : ls.length, 0, pt);
+  if (x.whyLeads) ls.push(whyTerse(x.why));
   return ls;
 }
 function primeLine(pr) {
@@ -1521,7 +1583,7 @@ function shotsLine(an) {
   const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
   return su || sb ? `Shots ${su}/36 vs ${sb}/36` : '';
 }
-function numbersLine(x, an) { return [shotsLine(an), primeLine(x.prime)].filter(Boolean).join('. '); }
+function numbersLine(x, an) { return [shotsLine(an), primeLine(x.prime), whyLine(x.why)].filter(Boolean).join('. '); }
 /* the top n plays, and yours below them if it isn't among them; full adds backgammons (Expert) */
 function rankTable(an, n, full) {
   const uk = an.user && an.user.key, ui = an.ranked.findIndex(r => r.c.key === uk);
@@ -1541,7 +1603,7 @@ function gammonNote(short) {
 function explainBody(x, an, um, bm, loss, dm, chip) {
   const lv = xLevel(), u = an.user, b = an.best;
   if (lv === 'easy') {
-    const tip = x.primeLeads ? TIPS.keepprime : x.stories.length ? TIPS[x.stories[0].kind] : '';
+    const tip = x.primeLeads ? TIPS.keepprime : x.whyLeads ? WHY_TIPS[x.why.kind] : x.stories.length ? TIPS[x.stories[0].kind] : '';
     return `<p>You played <span class="mv">${esc(um)}</span>. Better was <span class="mv">${esc(bm)}</span>.</p><p>${plainReason(x, an)}</p>` +
       (tip ? `<p class="coachTip"><b>Tip:</b> ${tip}</p>` : '') + `<p class="nums">${plainNums(u, b)}</p>`;
   }

@@ -551,6 +551,48 @@ def prime_explanation_check():
     return not errors
 
 
+def why_explanation_check():
+    """A mistake that no roll of the computer's explains (24/16 or bar/20 gets the back checkers moving, the play made doesn't): the
+    coach names a concrete reason with numbers, in the words of each level, not just "positional", and files it under its own kind."""
+    errors = []
+    blunder = """() => { const B = window.__bg, S = B.S, E = B.E, P = new Int8Array(52);
+        for (const [k, n] of Object.entries({3:2,5:2,6:4,8:2,13:2,24:2,25:1})) P[+k] = n;
+        for (const [k, n] of Object.entries({3:2,4:2,6:5,8:2,13:2,23:1,24:1})) P[26 + +k] = n;
+        S.g.P = P; S.g.opening = null; S.g.dice = { side: 0, vals: [5, 1], used: [false, false] }; B.startHumanMove([5, 1]);
+        const c = S.ts.cands.find(c => E.fmtMove(c.steps) === 'bar/24 13/8');
+        S.g.P = Int8Array.from(c.pos); S.ts.played = c.steps.slice(); B.finishHumanMove(); }"""
+    want = {   # level: (in the dialog, in the coach panel)
+        'easy': (['Your back checkers need to get away', '32 of your 36 possible rolls', 'only 18', 'Tip: Start moving your back checkers early'], 'Your back checkers need to get away'),
+        'medium': (['Think of your next roll', '32 of your 36 rolls can bring a back checker out', 'after yours 18'], 'Think of your next roll'),
+        'hard': (['Next roll gets a back checker out 18/36, stronger play 32/36'], 'Next roll gets a back checker out 18/36'),
+        'perfect': (['Next roll gets a back checker out 18/36 vs 32/36'], 'Next roll gets a back checker out 18/36 vs 32/36'),
+    }
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for lvl, (has, panel) in want.items():
+            page = browser.new_page(**VIEWPORTS['desktop'])
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            page.goto(PAGE)
+            page.evaluate("([l]) => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3, level: l, alerts: 'all' })); }", [lvl])
+            page.reload(); page.wait_for_timeout(300)
+            page.evaluate(blunder)
+            try: page.wait_for_selector('#boardModal .dialog', state='visible', timeout=15000)
+            except Exception: errors.append(f'{lvl}: no dialog'); page.close(); continue
+            text = page.inner_text('#boardModal .dialog')
+            if SHOTS: page.screenshot(path=str(SHOTS / f'why-{lvl}.png'))
+            for w in has:
+                if w not in text: errors.append(f'{lvl}: {w!r} missing: {text[:400]!r}')
+            if 'positional' in text: errors.append(f'{lvl}: still calls it positional')
+            if panel not in page.evaluate("document.querySelector('.coach').textContent"): errors.append(f'{lvl}: coach panel lacks {panel!r}')
+            tags = page.evaluate("window.__bg.PRget().items.map(i => i.tag)")
+            if tags not in ([], ['back']) or (lvl == 'perfect' and not tags): errors.append(f'{lvl}: saved for practice as {tags}')
+            page.close()
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: a mistake without a punishing roll gets a concrete reason at every level, and its own kind of practice")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
 GLANCE = """() => { const vis = e => !!e && e.offsetParent !== null, r = e => e.getBoundingClientRect(), $ = id => document.getElementById(id);
     const g = $('glance'), card = g.firstElementChild, rows = [...$('glLog').children].filter(vis);
     return { on: vis(card), verdict: vis($('glVerdict')) ? $('glVerdict').innerText : '', rows: rows.map(l => l.innerText.replace(/\\s+/g, ' ')), top: Math.round(r(card).top),
@@ -949,6 +991,9 @@ def no_move_check(name, opts):
         browser = p.chromium.launch()
         page = browser.new_page(**opts)
         page.on('pageerror', lambda e: errors.append(str(e)))
+        # every load starts a fresh match: the computer's turn still running after a skip can save the game again just before a reload,
+        # and that game would then play on through the next position
+        page.add_init_script("try { localStorage.removeItem('bgcoach.game'); } catch (e) {}")
         page.goto(PAGE)
         page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.settings', '{\"speed\":\"off\"}'); }"); page.reload(); page.wait_for_timeout(300)
         # the board's Roll: visible before the opening roll, in the middle of the right half (x 512-884 of 1000), and it rolls
@@ -1109,7 +1154,7 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [combined_move_check(), resign_offer_check(), level_check(), level_change_check(), explanation_levels_check(), prime_explanation_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results = [combined_move_check(), resign_offer_check(), level_check(), level_change_check(), explanation_levels_check(), prime_explanation_check(), why_explanation_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
     results += [no_move_check(n, VIEWPORTS[n]) for n in names]
     results += [double_button_check(n, VIEWPORTS[n]) for n in names]

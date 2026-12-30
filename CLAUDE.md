@@ -248,7 +248,7 @@ model, not the network's winning chances, so they didn't change.
   and when the computer doubles, so the answer is usually ready; it takes ~170 ms, up to ~320 ms).
 - Coach analysis: `analyzePlay` (2-ply ranking, 3-ply bearing off against contact), `rollDetail`/`rollStories`
   (which opponent rolls punish the played move), `explainMove` (rule-based "general principles"), `primeStory` (what the
-  move did to a prime).
+  move did to a prime), `whyStory` (a plain difference between the plays when nothing else gives a reason).
 
 **Background worker** (`Calc`): Perfect's search and the coach analysis run in a Web Worker built from the
 engine script's text. If workers are blocked it falls back to the main thread. Always call heavy engine
@@ -326,6 +326,12 @@ Coach and ratings
   up part of it to hit or to close a home point is better, it says that. Nothing when the computer escapes more easily after the
   stronger play, or when bearing off. Practice and the Mistakes tab have a kind for it, `keepprime` ("Breaking your prime"). Before,
   it said the stronger play "builds" a prime that was already there.
+- A concrete reason instead of "positional" (since 30 December 2026; `whyStory`/`nextRolls` in engine.js, `whyText`/`whyPlain`/`whyTerse`/
+  `whyLine`, `WHY_TAG`, `WHY_TIPS` in ui.js): when no roll of the computer's and no rule sets the plays apart, or only the gammon chances
+  (which say what, not why), the coach names the first of these that does: more checkers off, bringing outside checkers home in a race,
+  a blot forced next roll when bearing off, a checker buried deep, more home-board points, more rolls that get a back checker out, more
+  rolls that make a point. Advanced and Expert get the numbers. If none fits it says that no single reason stands out, rather than
+  naming one that isn't true. Practice and the Mistakes tab have the kinds `deep`, `back` and `flex` for them.
 - Score-aware: no gammon advice when a gammon can't change the match result; no doubling when one game wins it.
 - Racing to save a gammon is coached like any other move. (Until 4 December 2026 it showed a grey "Hard to judge"
   instead of Inaccuracy or Blunder and skipped stats and practice; dropped once rollouts showed the engine is
@@ -452,6 +458,12 @@ Play and controls
   (supervised), not by self-play.
 - Saved progress lives in browser storage per web address: moving to a new host starts empty unless the player
   exports it first (Settings > Your progress).
+
+- Explanations: of 2,190 mistakes (Beginner's and Intermediate's picks in Intermediate self-play), 475 led with a vague text
+  ("positional", only gammon chances and the like) before `whyStory`, 119 after; blunders 237 -> 33 of 1,491. What is left is mostly
+  small differences. On those games, not used to choose the reasons, the first reason that sets the plays apart fits the stronger play
+  343 times and the weaker one 34 times: weakest are `out` (12 / 4) and `make` (15 / 3). Stacking, spread builders, a blot next roll
+  (except when bearing off) and fewer back checkers pointed the wrong way too often and were left out.
 
 ## Ideas for next steps
 

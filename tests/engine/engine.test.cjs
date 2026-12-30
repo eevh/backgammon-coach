@@ -270,6 +270,28 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
   for (const [a, b, w] of E.ROLLS) sum += w * E.rollLuck(P, a, b, ctx);
   check(Math.abs(sum) < 1e-9 && E.rollLuck(P, 3, 1, ctx) > 0 && E.rollLuck(P, 4, 1, ctx) < 0, 'luck averages to zero over all rolls; 3-1 is lucky, 4-1 is not');
 }
+// ---------- the coach's reason when no roll or rule sets the plays apart ----------
+{
+  // positions from self-play: mine, the computer's, dice, my play, the stronger one, the expected reason
+  const pos = (me, cpu) => { const P = new Int8Array(52); for (const k in me) P[+k] = me[k]; for (const k in cpu) P[26 + +k] = cpu[k]; return P; };
+  const cases = [
+    ['deep', { 1: 2, 5: 3, 6: 2, 8: 2, 12: 1, 13: 4, 23: 1 }, { 3: 2, 5: 2, 6: 4, 7: 1, 18: 2, 21: 2, 22: 2 }, 5, 5, '23/18*/13 6/1(2)', '23/18*/8 13/8', { pt: 1, n: 4 }],
+    ['board', { 3: 2, 4: 2, 5: 2, 6: 3, 7: 2, 13: 2, 20: 2 }, { 1: 2, 2: 1, 4: 2, 6: 3, 9: 1, 13: 2, 17: 2, 23: 2 }, 2, 1, '5/3 5/4', '6/3', { u: 3, b: 4 }],
+    ['home', { 1: 2, 2: 3, 3: 1, 5: 1, 6: 4, 8: 1, 9: 1, 11: 1, 19: 1 }, { 0: 13, 1: 2 }, 5, 3, '9/4 6/3', '19/11', { n: 5, left: 4 }],
+    ['off', { 0: 1, 1: 3, 2: 7, 3: 2, 5: 1, 6: 1 }, { 0: 1, 1: 2, 2: 4, 3: 3, 4: 4, 6: 1 }, 3, 5, '6/1 5/2', '5/off 3/off', { u: 0, b: 2 }],
+    ['out', { 3: 2, 5: 2, 6: 4, 8: 2, 13: 2, 24: 2, 25: 1 }, { 3: 2, 4: 2, 6: 5, 8: 2, 13: 2, 23: 1, 24: 1 }, 1, 5, 'bar/24 13/8', 'bar/20 6/5', { u: 18, b: 32 }],
+    ['make', { 2: 2, 3: 2, 4: 3, 5: 2, 6: 2, 20: 2, 25: 2 }, { 1: 8, 2: 4, 3: 2, 14: 1 }, 6, 6, 'bar/19(2) 20/14(2)', 'bar/19 bar/7', { u: 1, b: 12 }],
+    ['blot', { 0: 6, 2: 3, 3: 2, 4: 4 }, { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 1, 18: 1, 24: 1 }, 2, 6, '4/off 2/off', '4/2 4/off', { u: 32, b: 8 }],
+  ];
+  for (const [kind, me, cpu, a, b, user, best, want] of cases) {
+    const P = pos(me, cpu), l = E.genMoves(P, a, b, true), f = m => { const c = l.find(c => E.fmtMove(c.steps) === m); return c && { pos: c.pos, probs: E.evalAfter(c.pos) }; };
+    const U = f(user), B = f(best), w = U && B && E.whyStory(P, U, B), back = U && B && E.whyStory(P, B, U);
+    const ok = w && w.kind === kind && Object.keys(want).every(k => w[k] === want[k]) && !(back && back.kind === kind);
+    check(ok, `reason '${kind}' for ${best} over ${user}: ${JSON.stringify(w)}`);
+  }
+  const Q = E.startPos(), n = E.nextRolls(Q);
+  check(n.make > 0 && n.make <= 36 && n.out > 0 && n.out <= 36, `next rolls from the start: ${n.make} make a point, ${n.out} move a back checker out`);
+}
 // ---------- the coach on keeping a prime ----------
 {
   const ctx = { myAway: 5, oppAway: 5, cube: 1, pc: false };
