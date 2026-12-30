@@ -815,6 +815,56 @@ function primeStory(Pb, U, B) {
   if (st.escU < st.escB) return null;   // the computer gets out more easily after B: the prime isn't the reason
   return Object.assign(st, { kind: best.len === was.len ? 'keep' : 'most' });
 }
+/* What my next roll can do in position P, had the computer passed. make: rolls (of 36) that can make a new useful point (a
+   block with a computer checker behind it, or an anchor) without breaking a point; out: rolls that can bring a back checker out
+   of the computer's home board; blot: rolls that leave a checker alone whatever I play. */
+function nextRolls(P) {
+  let far = P[51] > 0 ? 0 : 25; if (far) for (let j = 24; j >= 1; j--) if (P[26 + j]) { far = 25 - j; break; }
+  const back = Q => { let n = Q[25]; for (let i = 19; i <= 24; i++) n += Q[i]; return n; }, b0 = back(P), out = { make: 0, out: 0, blot: 0 };
+  for (const [a, b, w] of ROLLS) {
+    let mk = false, ot = false, safe = false;
+    for (const { pos: Q } of genMoves(P, a, b, false)) {
+      if (!ot && back(Q) < b0) ot = true;
+      if (!safe) { safe = true; for (let i = 1; i <= 25; i++) if (Q[i] === 1) { safe = false; break; } }
+      if (mk) continue;
+      let gain = false, lost = false;
+      for (let i = 2; i <= 21; i++) {
+        if (i <= 10 && P[i] >= 2 && Q[i] < 2) { lost = true; break; }
+        if (P[i] < 2 && Q[i] >= 2 && (i >= 18 || i <= 10 && i > far)) gain = true;
+      }
+      mk = gain && !lost;
+    }
+    if (mk) out.make += w; if (ot) out.out += w; if (!safe) out.blot += w;
+  }
+  return out;
+}
+/* Why B is better than my play U when no rolls of the computer and no plain rule (a hit, a point made or broken) say so: the
+   first of these that sets the two apart, or null. Ordered by how often the reason favoured the stronger play in 2,300
+   mistakes from self-play (numbers in CLAUDE.md). Kinds: 'off' (B bears off more), 'home' (a race: B brings its outside
+   checkers closer), 'blot' (bearing off: U must leave a blot more often), 'deep' (U buries a checker), 'board' (B has more
+   home points), 'out' (B gets a back checker out with more rolls), 'make' (B makes a point with more rolls). */
+function whyStory(Pb, U, B) {
+  const u = U.pos, b = B.pos, sum = (P, f) => { let n = 0; for (let i = 1; i <= 25; i++) n += f(P[i], i); return n; };
+  if (b[0] > u[0]) return { kind: 'off', u: u[0] - Pb[0], b: b[0] - Pb[0] };
+  if (!contact(u) && !contact(b)) {
+    const outside = P => sum(P, (n, i) => i > 6 ? n * (i - 6) : 0), d = outside(u) - outside(b);
+    return d > 0 ? { kind: 'home', n: d, left: sum(b, (n, i) => i > 6 ? n : 0), save: b[0] === 0 && U.probs[3] - B.probs[3] >= 0.03 } : null;
+  }
+  if (contact(u) !== contact(b)) return null;
+  if (bearoffContact(Pb)) {
+    const nu = nextRolls(u).blot, nb = nextRolls(b).blot;
+    return nu - nb >= 4 ? { kind: 'blot', u: nu, b: nb } : null;
+  }
+  const spare = P => sum(P, (n, i) => i <= 3 ? Math.max(0, n - 2) : 0), low = P => P[1] + P[2];
+  if (spare(u) > spare(b) || low(u) > low(b)) for (const k of [1, 2, 3])
+    if (u[k] > Pb[k] && u[k] > b[k] && (u[k] > 2 || u[k] === 1 && k < 3)) return { kind: 'deep', pt: k, n: u[k] };
+  const board = (P, lo) => sum(P, (n, i) => i >= lo && i <= 6 && n >= 2 ? 1 : 0), bu = board(u, 1), bb = board(b, 1);
+  if (bb > bu && board(b, 3) > board(u, 3)) return { kind: 'board', u: bu, b: bb };
+  const nu = nextRolls(u), nb = nextRolls(b);
+  if (nb.out - nu.out >= 6) return { kind: 'out', u: nu.out, b: nb.out };
+  if (bb === bu && nb.make - nu.make >= 8) return { kind: 'make', u: nu.make, b: nb.make };
+  return null;
+}
 function feats(P) {
   const f = { made: new Set(), blots: [] };
   for (let i = 1; i <= 24; i++) { if (P[i] >= 2) f.made.add(i); if (P[i] === 1) f.blots.push(i); }
@@ -920,7 +970,10 @@ function explainMove(Pb, U, B, ctx) {
   }
   if (!fu.contact && !fb.contact) {
     if (fb.off > fu.off) R.push({ s: 2.2, t: `In a pure race, bear off whenever you can: the stronger play takes off ${fb.off - Pb[0]} checker${fb.off - Pb[0] === 1 ? '' : 's'}, yours takes off ${fu.off - Pb[0]}.` });
-    else R.push({ s: 1, t: 'In a pure race the goal is to waste as few pips as possible. The stronger play leaves your checkers spread over more points, so fewer future rolls are wasted.' });
+    else {
+      const spread = P => { let n = 0; for (let i = 1; i <= 6; i++) if (P[i]) n++; return n; };
+      R.push({ s: 1, t: 'In a pure race the goal is to waste as few pips as possible.' + (spread(B.pos) > spread(U.pos) ? ' The stronger play leaves your checkers spread over more points, so fewer future rolls are wasted.' : ' The stronger play uses this roll a little better.') });
+    }
   }
   if (fu.maxStack >= 6 && fu.maxStack - fb.maxStack >= 2) {
     R.push({ s: 0.9, t: `Your move piles ${fu.maxStack} checkers on your ${fu.stackPt}-point. Stacked checkers are out of play; spreading them as builders gives you more ways to make new points.` });
@@ -931,7 +984,7 @@ function explainMove(Pb, U, B, ctx) {
   if (wg >= 0.03 && ctx.myAway > ctx.cube) R.push({ s: wg * 22, t: `The stronger play keeps more gammon chances: ${pct(B.probs[1])} instead of ${pct(U.probs[1])}.` });
   R.sort((x, y) => y.s - x.s);
   const reasons = R.slice(0, 3).map(r => r.t);
-  if (!reasons.length) reasons.push('The difference is positional. Looking ahead at the computer’s best replies, the stronger play keeps a better structure: more useful builders and fewer awkward rolls next turn.');
+  if (!reasons.length) reasons.push('The difference is positional: no single reason stands out. Looking ahead at the computer’s best replies, the stronger play does a little better with many different rolls.');
   return reasons;
 }
 
@@ -1106,7 +1159,7 @@ function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
 /* distribution of the number of rolls to bear off (index n = P(exactly n rolls)) for a side with all checkers home */
 function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
-const api = { gammonExact, rollLuck, highDieFirst, setOpts, getOpts, encode, evalNet, primeFeatures, netInputs: () => NIN, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
+const api = { whyStory, nextRolls, gammonExact, rollLuck, highDieFirst, setOpts, getOpts, encode, evalNet, primeFeatures, netInputs: () => NIN, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
   flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, primeStory, holdingPrime, escapeRolls, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;
