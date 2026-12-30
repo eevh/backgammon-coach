@@ -775,6 +775,46 @@ function longestPrime(P, off) {
   }
   return best;
 }
+/* my longest run of made points with a computer checker behind it (a wall that holds something) */
+function holdingPrime(P) {
+  let back = P[51] > 0 ? 0 : 25;   // the computer's rearmost checker in my numbering (bar = 0)
+  if (back) for (let j = 24; j >= 1; j--) if (P[26 + j]) { back = 25 - j; break; }
+  let best = { len: 0, lo: 0, hi: 0 };
+  for (let i = back + 1; i <= 24;) {
+    if (P[i] < 2) { i++; continue; }
+    let j = i; while (j < 24 && P[j + 1] >= 2) j++;
+    if (j - i + 1 >= best.len) best = { len: j - i + 1, lo: i, hi: j };
+    i = j + 1;
+  }
+  return best;
+}
+/* rolls (of 36) with which the computer, to move, can bring a checker from behind my lo-point to my hi-point or past it */
+function escapeRolls(P, lo, hi) {
+  const Q = swap(P), sum = (R, a, b) => { let n = 0; for (let j = a; j <= b; j++) n += R[j]; return n; };
+  const held = R => sum(R, 26 - lo, 25), past = R => sum(R, 0, 25 - hi), h = held(Q), p = past(Q);
+  let n = 0; for (const [a, b, w] of ROLLS) if (genMoves(Q, a, b, false).some(c => held(c.pos) < h && past(c.pos) > p)) n += w;
+  return n;
+}
+/* What my play U did to a prime (4 or more points in a row holding a computer checker) that the stronger play B treats
+   differently; null if that isn't what sets them apart. kind: 'keep' (B keeps its length, U breaks it), 'most' (both shorten
+   it, U more), 'release' (U holds on to it, B gives up part of it to hit or to close a home point). was, user, best:
+   the runs; escU, escB: the computer's rolls that get past the old wall. */
+function primeStory(Pb, U, B) {
+  if (boHome(Pb, 0) || B.pos[0] > Pb[0]) return null;   // bearing off: the points have to go anyway
+  const was = holdingPrime(Pb); if (was.len < 4) return null;
+  const user = holdingPrime(U.pos), best = holdingPrime(B.pos);
+  const hits = B.pos[51] > U.pos[51], home = P => { let n = 0; for (let i = 1; i <= 6; i++) if (P[i] >= 2) n++; return n; };
+  let held = Pb[51]; for (let j = 26 - was.lo; j <= 24; j++) held += Pb[26 + j];
+  const st = { was, user, best, held, hits };
+  if (user.len >= was.len && best.len < was.len) {
+    const closes = home(B.pos) > home(U.pos);
+    return hits || closes ? Object.assign(st, { kind: 'release', closes }) : null;
+  }
+  if (user.len >= Math.min(was.len, 6) || best.len < 4 || best.len <= user.len || best.len > was.len) return null;
+  st.escU = escapeRolls(U.pos, was.lo, was.hi); st.escB = escapeRolls(B.pos, was.lo, was.hi);
+  if (st.escU < st.escB) return null;   // the computer gets out more easily after B: the prime isn't the reason
+  return Object.assign(st, { kind: best.len === was.len ? 'keep' : 'most' });
+}
 function feats(P) {
   const f = { made: new Set(), blots: [] };
   for (let i = 1; i <= 24; i++) { if (P[i] >= 2) f.made.add(i); if (P[i] === 1) f.blots.push(i); }
@@ -861,7 +901,7 @@ function explainMove(Pb, U, B, ctx) {
     let trapped = U.pos[51] > 0 || B.pos[51] > 0;
     for (let j = 1; j <= 24; j++) if (B.pos[26 + j] && 25 - j < fb.prime.lo) trapped = true;
     if (trapped) R.push({ s: 1 + 0.8 * (fb.prime.len - fu.prime.len) + (fb.prime.len >= 5 ? 1 : 0),
-      t: `The stronger play builds a ${fb.prime.len}-point prime (your ${fb.prime.hi}- to ${fb.prime.lo}-points in a row). A wall of consecutive points traps the computer’s checkers behind it.` });
+      t: `The stronger play ${longestPrime(Pb, 0).len >= fb.prime.len ? 'keeps' : 'builds'} a ${fb.prime.len}-point prime (your ${fb.prime.hi}- to ${fb.prime.lo}-points in a row). A wall of consecutive points traps the computer’s checkers behind it.` });
   }
   if (fb.oppBar > 0 && fb.home > fu.home) {
     R.push({ s: 1.8, t: `With one of the computer’s checkers on the bar, every closed home point matters: the stronger play leaves you a ${fb.home}-point board, yours only ${fu.home}.` });
@@ -1067,7 +1107,7 @@ function boMean(P, off) { return BO ? BO.mean[boIdx(P, off)] : NaN; }
 function boDist(P, off) { const i = boIdx(P, off) * BO_K; return BO ? BO.dist.subarray(i, i + BO_K) : null; }
 
 const api = { gammonExact, rollLuck, highDieFirst, setOpts, getOpts, encode, evalNet, primeFeatures, netInputs: () => NIN, bearoffContact, raceG, boDist, boHome, RACE_CUBE, CONTACT_CUBE, raceKind, raceWin, bookFor, BOOK_SRC, REPLY_SRC, applyBookPlay, rollDetail, rollStories, setExact, boReady, boMean, buildBearoff, boWinOnRoll, loadWeights, startPos, swap, step, genMoves, key, pips, contact, evalAfter, evalAfter2, evalBeforeRoll,
-  flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, analyzePlay,
+  flip, met, mwc, emgScale, oppCtx, evalCandidates, chooseMove, cubeAnalysis, fmtMove, explainMove, primeStory, holdingPrime, escapeRolls, analyzePlay,
   shotsApprox, exactShots, feats, ROLLS, LEVELS, MET, PCT, evalNet, outcome, pct };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BGEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
