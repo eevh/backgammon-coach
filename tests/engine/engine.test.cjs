@@ -270,6 +270,37 @@ for (const level of ['easy', 'medium', 'hard', 'perfect']) {
   for (const [a, b, w] of E.ROLLS) sum += w * E.rollLuck(P, a, b, ctx);
   check(Math.abs(sum) < 1e-9 && E.rollLuck(P, 3, 1, ctx) > 0 && E.rollLuck(P, 4, 1, ctx) < 0, 'luck averages to zero over all rolls; 3-1 is lucky, 4-1 is not');
 }
+// ---------- the coach on keeping a prime ----------
+{
+  const ctx = { myAway: 5, oppAway: 5, cube: 1, pc: false };
+  const story = (P0, a, b, user, best) => {
+    const P = Int8Array.from(P0), l = E.genMoves(P, a, b, true), f = m => l.find(c => E.fmtMove(c.steps) === m), U = f(user), B = f(best);
+    return { s: E.primeStory(P, U, B), why: E.explainMove(P, Object.assign({}, U, { probs: E.evalAfter(U.pos) }), Object.assign({}, B, { probs: E.evalAfter(B.pos) }), ctx).join(' ') };
+  };
+  const run = r => r.hi + '-' + r.lo;
+  // the computer's checker stands right behind the 9- to 4-points: past five in a row it needs a 6 (11 rolls), past six nothing helps
+  const k = story([0,0,2,0,2,2,2,2,2,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,0,1,1,0,0,1,1,0,0,0,0,0,0,0,0,0,1,0,0,0], 5, 1, '9/4 9/8', '10/4');
+  check(k.s && k.s.kind === 'keep' && run(k.s.was) === '9-4' && k.s.user.len === 5 && k.s.best.len === 6 && k.s.escU === 11 && k.s.escB === 0,
+    `breaking a 6-point prime: the computer gets out with ${k.s && k.s.escU} rolls instead of ${k.s && k.s.escB}`);
+  check(/keeps a 6-point prime/.test(k.why) && !/builds a/.test(k.why), 'a prime that was already there is kept, not built');
+  const fw = story([0,0,0,2,0,2,2,2,2,2,2,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,3,2,0,2,0,2,0,0,1,2,0,1,0,0,0,0,0,0,0,0,0,0,2,0,0], 5, 6, '17/12 9/3', '10/4 9/4').s;
+  check(fw && fw.kind === 'keep' && run(fw.was) === '10-5' && run(fw.best) === '8-3', 'moving a prime forward in one piece counts as keeping it');
+  const mo = story([0,0,0,0,0,3,2,3,2,2,2,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,2,3,0,3,2,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0], 4, 4, '10/6 7/3* 7/3(2)', '8/4(2) 7/3* 7/3').s;
+  check(mo && mo.kind === 'most' && mo.user.len === 2 && mo.best.len === 4, 'both plays shorten the prime, the stronger one less');
+  const re = story([0,0,0,0,0,0,0,3,2,2,2,2,2,0,0,0,1,1,0,0,0,0,0,0,0,0,0,2,1,0,1,2,4,1,0,0,1,0,1,0,0,0,0,0,0,1,0,1,0,0,0,0], 6, 3, '17/8', '16/13* 12/6*').s;
+  check(re && re.kind === 'release' && re.hits, 'giving up part of a prime to hit is recognised');
+  const swapped = story([0,0,2,0,2,2,2,2,2,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,0,1,1,0,0,1,1,0,0,0,0,0,0,0,0,0,1,0,0,0], 5, 1, '10/4', '9/4 9/8').s, off = story([1,3,3,2,2,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,2,0,3,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1], 2, 5, '5/off 4/2', '5/3 5/off').s;
+  check(!swapped && !off, 'no prime advice when the stronger play breaks it for no visible reason, or when bearing off');
+  // the length agrees with the network's own prime input, over self-play positions
+  let P = E.startPos(), n = 0, bad = 0; const X = new Float32Array(8);
+  for (let i = 0; i < 4000; i++) {
+    const l = E.genMoves(P, die(), die(), false), Q = l[Math.floor(rnd() * l.length)].pos;
+    E.primeFeatures(Q, X, 0); const h = E.holdingPrime(Q), want = Math.round(X[0] * 6);
+    if (want) n++; if ((h.len >= 3 ? h.len : 0) !== want) bad++;
+    P = Q[0] === 15 ? E.startPos() : E.swap(Q);
+  }
+  check(!bad && n > 100, `primes found agree with the network's prime input (${n} positions with one, ${bad} differ)`);
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall engine checks passed');
 process.exit(failures ? 1 : 0);

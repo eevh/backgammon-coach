@@ -514,7 +514,7 @@ function saveGame(dice, phase) {
     const g = Object.assign({}, S.g, { P: Array.from(S.g.P), opening: null }, phase ? { phase } : null);
     const lc = S.lastCpu ? { P: Array.from(S.lastCpu.P), steps: S.lastCpu.steps } : null;
     localStorage.setItem(GKEY, JSON.stringify({ v: 1, at: Date.now(), match: S.match, g, dice: dice || null, stats: S.stats, gstats: S.gstats,
-      lastCpu: lc, streak: S.streak || 0, log: $('log').innerHTML }));
+      lastCpu: lc, streak: S.streak || 0, verdict: S.verdict || null, log: $('log').innerHTML }));
   } catch (e) { /* storage full or blocked: the match just won't survive a reload */ }
 }
 function restoreGame() {
@@ -528,7 +528,7 @@ function restoreGame() {
     $('log').innerHTML = d.log || '';
     for (const li of $('log').children) { const w = li.querySelector('.who'); if (w && !li.className) li.className = w.textContent === 'You' ? 'me' : 'bert'; }   // saved before rows had a side
     lastHumanLi = [...$('log').children].find(li => !li.dataset.cube && li.querySelector('.who') && li.querySelector('.who').textContent === 'You' && li.querySelector('.dice').textContent) || null;
-    coachReset(); updateScore(); updateStats(); render(); updateUI();
+    coachReset(); S.verdict = d.verdict || null; updateScore(); updateStats(); render(); updateUI();
     const g = S.g, ph = g.phase, dice = d.dice;
     if (ph === 'opening') { /* waiting for the opening roll */ }
     else if (ph === 'preroll') beginHumanTurn();
@@ -598,7 +598,55 @@ function markCoachNew(level) {
   const c = $('cdot'); if (!c || !landMode || $('drawer').classList.contains('open')) return;
   c.className = 'cdot ' + (level || ''); c.hidden = false;
 }
+/* ---------- the verdict and the latest moves below the board ----------
+   Where the coach is in the drawer, the free space below the status and buttons shows its verdict on your last move and the
+   newest moves of this game (copies of the rows in the drawer; tapping one of yours looks back at it, as there). Only what
+   fits: whole rows, no moves when there is room for fewer than two, so on small phones just the verdict. */
+let glanceT = 0;
+function glanceSoon() { if (!glanceT) glanceT = requestAnimationFrame(() => { glanceT = 0; renderGlance(); }); }
+function verdictHTML() {
+  const v = S.verdict;
+  if (!v) return '<p class="wait">The coach’s verdict on your move appears here.</p>';
+  if (v.note) return `<p class="wait">${esc(v.note)}</p>`;
+  const wrong = v.level === 'inaccuracy' || v.level === 'blunder', head = link => `<div class="glHead"><h3>${esc(v.title)}</h3>${link}</div>`;
+  if (!v.um) return head('<button type="button" class="linkbtn" data-gl="coach">Read more</button>') + `<p>${v.text}</p>`;
+  const mv = m => `<span class="mv">${esc(m)}</span>`;
+  return head(wrong ? `<button type="button" class="linkbtn" data-gl="best">${showBestLabel()}</button>` : '') +
+    `<p>You played ${mv(v.um)}${v.level === 'best' ? ', the strongest play' : `. ${v.level === 'good' ? 'Slightly stronger' : xLevel() === 'easy' ? 'Better' : 'Stronger'} is ${mv(v.bm)}`}.</p>`;
+}
+function renderGlance() {
+  const box = $('glance'), rows = [];
+  if (landMode && S.g && !S.practice) for (const li of $('log').children) {
+    if (li.classList.contains('sep')) break;
+    if (rows.length || li.querySelector('.what').textContent) rows.push(li);   // not the move you are still making: it only repeats the dice
+  }
+  box.hidden = !rows.length; if (!rows.length) return;
+  const room = box.clientHeight; if (!room) return;   // a panel or question has the space
+  const vd = $('glVerdict'), mv = $('glMoves'), list = $('glLog'), card = box.firstElementChild, fits = () => card.offsetHeight <= room;
+  const html = verdictHTML(); if (vd.dataset.html !== html) { vd.dataset.html = html; vd.innerHTML = html; }
+  vd.className = 'glVerdict ' + (S.verdict && S.verdict.level || '');
+  list.innerHTML = ''; mv.hidden = false; card.hidden = false;
+  const first = [...$('log').children].indexOf(rows[0]);
+  rows.slice(0, 12).forEach((li, i) => { const c = li.cloneNode(true); c.classList.remove('on'); c.dataset.row = first + i; list.appendChild(c); });
+  while (list.children.length && !fits()) list.lastElementChild.remove();
+  if (list.children.length < Math.min(2, rows.length)) mv.hidden = true;
+  if (!fits()) card.hidden = true;
+}
+function initGlance() {
+  const row = e => { const c = e.target.closest && e.target.closest('li.review'); return c ? $('log').children[+c.dataset.row] : null; };
+  $('glLog').addEventListener('click', e => { const li = row(e); if (li) reviewMove(li); });
+  $('glLog').addEventListener('keydown', e => { const li = (e.key === 'Enter' || e.key === ' ') && row(e); if (li) { e.preventDefault(); reviewMove(li); } });
+  $('glVerdict').addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-gl]'), v = S.verdict; if (!b || !v) return;
+    if (b.dataset.gl === 'coach') return openDrawer();
+    if (S.busy || S.preview) { toast('Wait for the computer to finish its turn.'); return; }
+    previewOnly(Int8Array.from(v.start), v.steps, `Stronger play: ${v.bm}`);
+  });
+  new MutationObserver(glanceSoon).observe($('log'), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+  if (window.ResizeObserver) { const o = new ResizeObserver(glanceSoon); o.observe($('dock')); o.observe($('controls')); } else addEventListener('resize', glanceSoon);
+}
 function initDrawer() {
+  initGlance();
   $('btnDrawer').onclick = () => ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer());
   $('btnDrawerClose').onclick = closeDrawer; $('scrim').onclick = closeDrawer;
   $('drawer').addEventListener('click', e => { if (e.target.closest && e.target.closest('#btnNew, #btnPractice, #btnResign, #btnSet, #btnHelp')) closeDrawer(); });
@@ -625,6 +673,7 @@ function status(html, lockMs) {
 function diceText(d) { return `${d[0]}-${d[1]}`; }
 function updateUI() {
   const g = S.g; if (!g) return;
+  glanceSoon();
   const ph = g.phase, ts = S.ts;
   const show = (id, v) => { $(id).hidden = !v; };
   // Double: the cube itself, when you may double; a button laid over it that says "Double" on hover
@@ -894,7 +943,7 @@ function takeBack() {
   ts.played = []; ts.hist = []; g.dice.used = g.dice.used.map(() => false);
   g.phase = 'move'; S.preview = null; $('banner').hidden = true; $('controls').hidden = false;
   if (S.lastJudge) { removeStat(S.lastJudge.loss, S.lastJudge.sev, S.lastJudge.tag); S.lastJudge = null; }
-  S.rating = null; S.streak = S.streakPrev || 0;
+  S.rating = null; S.streak = S.streakPrev || 0; setVerdict({ note: 'Move taken back: find a stronger play.' });
   setLogText(lastHumanLi, '', null);
   status(`Try again: find a stronger way to play <b>${diceText(ts.dice)}</b>.`, 4000);
   render(); updateUI(); saveGame(ts.dice);
@@ -1011,8 +1060,11 @@ function updateStats() {
   $('stLuck').innerHTML = `Luck this match: <b>${luckText(st.luck)}</b>${r ? ` · Won at ${LEVEL_NAMES[ST.level]}: <b>${Math.round(r.p * 100)}%</b> of ${plural(r.n, 'match').replace('matchs', 'matches')}` : ''}`;
 }
 const COACH_INTRO = '<p class="intro">I check every move and cube decision you make. When you blunder, I stop the game and show you what went wrong and why.</p>';
-function coachReset() { $('coachBody').innerHTML = COACH_INTRO; $('hintSec').hidden = true; }
-function coach(level, title, html) {
+function coachReset() { $('coachBody').innerHTML = COACH_INTRO; $('hintSec').hidden = true; setVerdict(null); }
+/* the short verdict below the board on narrow screens (renderGlance); not during practice, which keeps the game's */
+function setVerdict(v) { if (!S.practice) { S.verdict = v; glanceSoon(); } }
+function coach(level, title, html, v) {   // v: what the short verdict needs for a move (judgePlay)
+  if (level) setVerdict(v || { level, title, text: html.replace(/<[^>]*>/g, '') });
   $('coachBody').innerHTML = level ? `<div class="fb ${level}"><h3>${esc(title)}</h3>${html}</div>` : html;
   if (level) markCoachNew(level);
 }
@@ -1030,22 +1082,24 @@ function judgePlay(an, ts) {
   if (sev === 'inaccuracy' || sev === 'blunder') { const gs = S.gstats || (S.gstats = newStats()); if (!gs.worst || loss > gs.worst.loss) gs.worst = { loss, um, bm }; }
   const mark = { best: ['✓✓', 'best', 'Best move'], good: ['✓', 'good', 'Good move'], inaccuracy: ['?', 'warn', 'Inaccuracy'], blunder: ['??', 'bad', 'Blunder'] }[sev];
   setLogText(lastHumanLi, um, mark);
+  const verdict = { level: sev, title: mark[2], um, bm, start: Array.from(ts.start), steps: an.best.steps };
+  setVerdict(verdict);
   saveGame(null, 'cpu');   // with its rating counted
   const u = an.user;
   if (sev === 'best') {
-    coach('best', 'Best move', `<p><span class="mv">${esc(um)}</span> is the strongest play${an.count > 8 ? ` out of ${an.count} options` : ''}.</p><p class="nums">${probsLine(u.probs2)}.</p>`);
+    coach('best', 'Best move', `<p><span class="mv">${esc(um)}</span> is the strongest play${an.count > 8 ? ` out of ${an.count} options` : ''}.</p><p class="nums">${probsLine(u.probs2)}.</p>`, verdict);
     return 'go';
   }
   if (sev === 'good') {
     const strictNote = loss < 0.04 ? `, but the difference is tiny (${loss.toFixed(3)})` : ` (${loss.toFixed(3)} better). That is close enough at ${LEVEL_NAMES[ST.level]} level; an expert would call it ${loss < 0.08 ? 'an inaccuracy' : 'a blunder'}`;
-    coach('good', 'Good move', `<p>You played <span class="mv">${esc(um)}</span>. The engine prefers <span class="mv">${esc(bm)}</span>${strictNote}.</p><p class="nums">${probsLine(u.probs2)}.</p>`);
+    coach('good', 'Good move', `<p>You played <span class="mv">${esc(um)}</span>. The engine prefers <span class="mv">${esc(bm)}</span>${strictNote}.</p><p class="nums">${probsLine(u.probs2)}.</p>`, verdict);
     return 'go';
   }
   savePosition({ type: 'move', P: ts.start, dice: ts.dice.slice(), your: um, loss, sev, tag });
   const dm = (an.best.mwc2 - u.mwc2) * 100;
   const title = sev === 'blunder' ? 'Blunder' : 'Inaccuracy';
   coach(sev, title, explainShort(reasons, an, um, bm, loss, dm) +
-    `<p><button class="linkbtn" data-show-best>${xLevel() === 'easy' ? 'Show the better play' : 'Show the stronger play'}</button></p>`);
+    `<p><button class="linkbtn" data-show-best>${xLevel() === 'easy' ? 'Show the better play' : 'Show the stronger play'}</button></p>`, verdict);
   const sb = document.querySelector('[data-show-best]');
   const startCopy = ts.start.slice(), steps = an.best.steps;
   if (sb) sb.onclick = () => { if (!S.busy && !S.preview) previewOnly(startCopy, steps, `Stronger play: ${bm}`); };
@@ -1078,14 +1132,16 @@ const PER_TYPE = 15, ROUND = 5;
 (function prune() { const n = PR.items.length; PR.items = PR.items.filter(it => it.sev === 'blunder'); if (PR.items.length !== n) savePractice(); })();
 const TAG_NAMES = { hit: 'Leaving shots the computer hits', double: 'Leaving two blots to be hit', dance: 'Letting the computer in from the bar',
   point: 'Letting the computer make key points', escape: 'Letting the computer’s back checkers escape', misshit: 'Missing a hit', makept: 'Not making key points',
-  broke: 'Breaking points you had made', prime: 'Not building a prime', race: 'Racing and bearing off', stack: 'Stacking checkers', gammon: 'Gammon risk',
+  broke: 'Breaking points you had made', keepprime: 'Breaking your prime', prime: 'Not building a prime', race: 'Racing and bearing off', stack: 'Stacking checkers', gammon: 'Gammon risk',
   positional: 'Positional judgement' };
 function tagFor(x) {
+  if (x.primeLeads) return 'keepprime';
   if (x.stories.length) return x.stories[0].kind;
   const r = x.general[0] || '';
-  if (/^The stronger play hits/.test(r)) return 'misshit';
-  if (/prime/.test(r)) return 'prime';
-  if (/^The stronger play makes/.test(r)) return 'makept';
+  if (/^The stronger play hits|^Don’t hold on .* to hit/.test(r)) return 'misshit';
+  if (/^The stronger play keeps a \d-point prime|^Keep /.test(r)) return 'keepprime';
+  if (/builds a \d-point prime/.test(r)) return 'prime';
+  if (/^The stronger play makes|^Don’t hold on /.test(r)) return 'makept';
   if (/breaks your|gives up your anchor/.test(r)) return 'broke';
   if (/race|bear off/i.test(r)) return 'race';
   if (/piles|Stacked/.test(r)) return 'stack';
@@ -1336,7 +1392,47 @@ function buildExplanation(an, ts) {
   const hasHit = rs.stories.some(st => st.kind === 'hit' || st.kind === 'double');
   const general = reasons.filter(r => !(hasHit && /^(Your move leaves|Your hit is too loose|The stronger play accepts more risk)/.test(r)))
     .filter(r => !/^The difference is positional/.test(r) || !rs.stories.length);
-  return { stories: rs.stories, general: general.slice(0, rs.stories.length ? 2 : 3) };
+  const pr = E.primeStory(ts.start, u, b), broken = pr && pr.kind !== 'release';
+  // the prime is the main reason unless the stronger play also hits, or mostly avoids being hit
+  const primeLeads = !!broken && !pr.hits && (!rs.stories.length || (pr.was.len >= 5 || pr.escU > pr.escB) && shotsOf(u.detail) - shotsOf(b.detail) < 6);
+  if (pr) {
+    const same = r => {   // what the prime reason already says
+      if (/^The stronger play (keeps|builds) a \d-point prime/.test(r)) return true;
+      const m = /^Your move breaks your .*?(\d+)-point/.exec(r); return !!m && +m[1] >= pr.was.lo && +m[1] <= pr.was.hi;
+    };
+    if (broken) for (let i = general.length - 1; i >= 0; i--) if (same(general[i])) general.splice(i, 1);
+    general.splice(broken && pr.hits && /^The stronger play hits/.test(general[0] || '') ? 1 : 0, 0, primeText(pr, u, b));
+  }
+  return { stories: rs.stories, general: general.slice(0, rs.stories.length ? 2 : 3), prime: pr, primeLeads };
+}
+/* ---------- keeping a prime (E.primeStory) ---------- */
+const runName = r => `${r.hi}- to ${r.lo}-points`;
+const heldName = n => `${n === 1 ? 'one' : n} of the computer’s checkers`;
+function escapeText(pr) {
+  const { escU: a, escB: c, was, user } = pr, it = pr.held === 1 ? 'it' : 'one of them';
+  if (a > c) return c ? `Now ${it} can get out with ${a} of the computer’s 36 rolls, instead of ${c}.` : `Now ${it} can get out with ${a} of the computer’s 36 rolls; after the stronger play, with none.`;
+  if (was.len >= 6 && pr.best.len >= 6 && user.len < 6) return `Nothing gets past six in a row; ${user.len >= 3 ? `behind ${user.len} in a row` : 'now'} ${it} can escape later.`;
+  return '';
+}
+function primeText(pr, u, b) {
+  const { was, user, best } = pr;
+  if (pr.kind === 'release') return `Don’t hold on to your whole prime here: the stronger play gives up part of it (your ${runName(was)}) ${pr.hits ? 'to hit' : 'to make another point in your home board'}, and that is worth more.`;
+  const left = user.len >= 3 ? `leaves only ${user.len} in a row` : 'breaks it up';
+  const kept = best.lo === was.lo && best.hi === was.hi ? 'the stronger play keeps it whole'
+    : pr.kind === 'keep' && best.lo < was.lo && best.hi >= was.lo ? `the stronger play moves it forward in one piece, to your ${runName(best)}` : `the stronger play still has ${best.len}`;
+  const risk = !pr.hits && shotsOf(b.detail) > shotsOf(u.detail) ? 'The stronger play leaves more shots, but holding the prime is worth that risk.' : '';
+  return [`Keep your prime: your ${runName(was)} in a row held ${heldName(pr.held)}. Your move ${left}; ${kept}.`, escapeText(pr), risk].filter(Boolean).join(' ');
+}
+/* the same for a beginner */
+function primePlain(pr, u, b) {
+  const it = pr.held === 1 ? 'it' : 'one of them', a = pr.escU, c = pr.escB;
+  return `You had ${pr.was.len} points in a row, a wall with ${heldName(pr.held)} behind it. Your play breaks it up; the better play keeps ${pr.kind === 'most' ? 'more of it' : 'it whole'}.` +
+    (a > c ? ` Now ${it} can get past with ${rollsOf36(a)}${c ? `, instead of ${c}` : ''}.` : '') +
+    (!pr.hits && shotsOf(b.detail) > shotsOf(u.detail) ? ' The better play is a bit riskier, but the wall is worth it.' : '');
+}
+function primeTerse(pr) {
+  if (!pr || pr.kind === 'release') return '';
+  return `Prime ${pr.user.len} long, stronger play ${pr.best.len}${pr.escU > pr.escB ? `; escapes ${pr.escU}/36, stronger play ${pr.escB}/36` : ''}`;
 }
 function explanationHTML(x, chip, gHead) {
   let h = '';
@@ -1347,7 +1443,7 @@ function explanationHTML(x, chip, gHead) {
   if (x.general.length) h += `<h3 class="sub">${gHead || 'General principles'}</h3><ul class="why">${x.general.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
   return h;
 }
-function firstReason(x) { return x.stories.length ? storyText(x.stories[0], false) : (x.general[0] || ''); }
+function firstReason(x) { return x.stories.length && !x.primeLeads ? storyText(x.stories[0], false) : (x.general[0] || ''); }
 function wireRollChips(an, toggleBtnLabel, base) {   // base: what the board shows when no roll is pressed (a review)
   const d = $('dialog');
   d.onclick = e => {
@@ -1374,6 +1470,7 @@ const pct0 = x => Math.round(x * 100) + '%';
 function shotsOf(det) { return det ? det.reduce((t, r) => t + (r.ev.hits.length ? r.w : 0), 0) : 0; }
 function rollsOf36(n) { return `${n} of its 36 rolls${n >= 19 ? ', more often than not' : n >= 9 ? `, about one time in ${Math.round(36 / n)}` : ''}`; }
 function plainReason(x, an) {
+  if (x.primeLeads) return primePlain(x.prime, an.user, an.best);
   const st = x.stories[0];
   if (!st) return x.general[0] ? esc(x.general[0]) : 'The better play leaves you in a stronger position for the next few turns.';
   const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
@@ -1387,6 +1484,7 @@ function plainReason(x, an) {
   return `After your play, the computer can bring a back checker to safety with ${rollsOf36(st.n)}. The better play keeps it trapped.`;
 }
 const TIPS = {
+  keepprime: 'Points in a row are your strongest weapon. Move your other checkers first, and open the wall only when you must.',
   hit: 'A checker on its own can be hit and sent back to the start. Leave as few of them as you can where the computer can reach them.',
   double: 'Leaving two checkers open at once is risky: the computer may hit both.',
   dance: 'When the computer has a checker on the bar, making points in your home board keeps it stuck there.',
@@ -1404,7 +1502,7 @@ function chipsOf(st, chip) {
 }
 function terseLines(x, an, chip) {
   const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
-  return x.stories.map(st => {
+  const pt = primeTerse(x.prime), ls = x.stories.map(st => {
     const R = chipsOf(st, chip);
     if (st.kind === 'hit') return su > sb ? `Return shots ${su}/36, stronger play ${sb}/36: ${R}` : `Hits ${st.n}/36 that miss after the stronger play: ${R}`;
     if (st.kind === 'double') return `Double hits ${st.n}/36: ${R}`;
@@ -1412,11 +1510,18 @@ function terseLines(x, an, chip) {
     if (st.kind === 'point') return `Makes its ${ptWord(st.point)} ${st.n}/36: ${R}`;
     return `Escapes a back checker ${st.n}/36: ${R}`;
   });
+  if (pt) ls.splice(x.primeLeads ? 0 : ls.length, 0, pt);
+  return ls;
+}
+function primeLine(pr) {
+  if (!pr || pr.kind === 'release') return '';
+  return `Prime ${pr.user.len} vs ${pr.best.len}` + (pr.escU > pr.escB ? `, escapes ${pr.escU}/36 vs ${pr.escB}/36` : '');
 }
 function shotsLine(an) {
   const su = shotsOf(an.user.detail), sb = shotsOf(an.best.detail);
   return su || sb ? `Shots ${su}/36 vs ${sb}/36` : '';
 }
+function numbersLine(x, an) { return [shotsLine(an), primeLine(x.prime)].filter(Boolean).join('. '); }
 /* the top n plays, and yours below them if it isn't among them; full adds backgammons (Expert) */
 function rankTable(an, n, full) {
   const uk = an.user && an.user.key, ui = an.ranked.findIndex(r => r.c.key === uk);
@@ -1436,7 +1541,7 @@ function gammonNote(short) {
 function explainBody(x, an, um, bm, loss, dm, chip) {
   const lv = xLevel(), u = an.user, b = an.best;
   if (lv === 'easy') {
-    const tip = x.stories.length ? TIPS[x.stories[0].kind] : '';
+    const tip = x.primeLeads ? TIPS.keepprime : x.stories.length ? TIPS[x.stories[0].kind] : '';
     return `<p>You played <span class="mv">${esc(um)}</span>. Better was <span class="mv">${esc(bm)}</span>.</p><p>${plainReason(x, an)}</p>` +
       (tip ? `<p class="coachTip"><b>Tip:</b> ${tip}</p>` : '') + `<p class="nums">${plainNums(u, b)}</p>`;
   }
@@ -1451,10 +1556,10 @@ function explainBody(x, an, um, bm, loss, dm, chip) {
   }
   if (lv === 'hard') {
     const ls = terseLines(x, an, chip);
-    return (ls.length ? `<ul class="why terse">${ls.map(l => `<li>${l}</li>`).join('')}</ul>` + (chip ? `<p class="pvnote" id="pvNote">Click a roll to see the computer’s answer on the board.</p>` : '') : '') +
+    return (ls.length ? `<ul class="why terse">${ls.map(l => `<li>${l}</li>`).join('')}</ul>` + (chip && x.stories.length ? `<p class="pvnote" id="pvNote">Click a roll to see the computer’s answer on the board.</p>` : '') : '') +
       rankTable(an, 3, false) + `<p class="nums">−${dm.toFixed(1)}% match winning chances.${gammonNote(true)}</p>`;
   }
-  const sl = shotsLine(an);
+  const sl = numbersLine(x, an);
   return rankTable(an, 5, true) + `<p class="nums">${sl ? sl + '.' : ''}${gammonNote(true)}</p>`;
 }
 function explainTitle(sev, loss, dm) {
@@ -1469,7 +1574,7 @@ function explainShort(x, an, um, bm, loss, dm) {
   const lv = xLevel();
   if (lv === 'easy') return `<p>You played <span class="mv">${esc(um)}</span>. Better was <span class="mv">${esc(bm)}</span>.</p><p>${plainReason(x, an)}</p><p class="nums">${plainNums(an.user, an.best)}</p>`;
   if (lv === 'medium') return `<p>You played <span class="mv">${esc(um)}</span>. Stronger is <span class="mv">${esc(bm)}</span>.</p><p>${firstReason(x)}</p><p class="nums">Costs ${dm.toFixed(1)} points of match winning chances.</p>`;
-  const sl = lv === 'hard' ? terseLines(x, an, false)[0] : shotsLine(an);
+  const sl = lv === 'hard' ? terseLines(x, an, false)[0] : numbersLine(x, an);
   return `<p><span class="mv">${esc(um)}</span> −${loss.toFixed(3)} (−${dm.toFixed(1)}% MWC). Best: <span class="mv">${esc(bm)}</span>.</p>` + (sl ? `<p class="nums">${sl}</p>` : '');
 }
 async function blunderDialog(sev, um, bm, reasons, u, an, ts, loss, dm) {
@@ -2459,7 +2564,8 @@ function tourSteps() {
     { title: 'Off the board, and pip counts', target: () => boardRect(G.tx - 4, G.top - 4, G.tx + G.tw + 4, G.bot + 4), html: `<p>Checkers you bear off go into this tray. The numbers are the <b>pip counts</b>: how far each side still has to move in total. Lower is better.</p>` },
     { title: 'How good was your move?', target: () => boardRect(G.bx - 40, G.mid - 46, G.bx + G.bw + 40, G.mid + 46), demo: '<span class="rating best"><span class="sym" aria-hidden="true">★</span>Best</span>', html: `<p>After each of your moves the coach puts a badge here: <b class="t-best">Best</b>, <b class="t-good">Good</b>, <b class="t-warn">Inaccuracy</b> or <b class="t-bad">Blunder</b>. ${touch ? 'Tap' : 'Hover over'} it to compare your move with the strongest one.</p>
       <p>When you blunder, the game stops and the coach explains what went wrong.</p>` },
-    { title: 'Your buttons', target: () => rectOf('#dock'), html: `<p>This line says what to do next. <b>Done</b> finishes your move; <b>Undo</b> and <b>Hint</b> appear when you can use them. You roll with the gold <b>Roll</b> button on the board.</p>` +
+    { title: 'Your buttons', target: () => rectOf(drawer ? '#controls' : '#dock'), html: `<p>This line says what to do next. <b>Done</b> finishes your move; <b>Undo</b> and <b>Hint</b> appear when you can use them. You roll with the gold <b>Roll</b> button on the board.</p>` +
+      (drawer ? '<p>Below it you’ll see the coach’s verdict on your last move and, where there’s room, the latest moves.</p>' : '') +
       (touch ? '' : `<p>Keyboard: Space rolls and finishes a move, U undoes, H gives a hint, D doubles.</p>`) },
     { title: 'The score', target: () => rectOf(LAND.matches ? '#railTop' : '.score'), html: `<p>You play a match: the first to ${ST.matchLength} point${ST.matchLength > 1 ? 's' : ''} wins. A game is worth 1 point, or more with a gammon or when the cube was doubled.</p>` },
   ];
@@ -2641,5 +2747,5 @@ function init() {
   if (first) setTimeout(() => startTour(true), 300);
 }
 init();
-window.__bg = { STRATEGY, rulesPos, LSTATSget: () => LSTATS, cubeLevel, beginHumanTurn, trendHTML, kindsHTML, PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove, finishHumanMove, render };
+window.__bg = { buildExplanation, explainBody, explainShort, tagFor, STRATEGY, rulesPos, LSTATSget: () => LSTATS, cubeLevel, beginHumanTurn, trendHTML, kindsHTML, PRget: () => PR, severity, endGame, setLevel, showLocks, LEVEL_ORDER, updateUI, TOUR, RULES, startTour, showRules, Calc, S, E, ST, destinations, slotXY, pointX, G, cpuTurn, startHumanMove, finishHumanMove, render };
 })();

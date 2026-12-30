@@ -171,26 +171,27 @@ fieldset.seg{margin:0;min-width:0}
 .stats dd{margin:0;font-family:var(--font-display);font-weight:700;font-size:1.45rem;font-variant-numeric:tabular-nums}
 .stats dd.bad{color:var(--bad)} .stats dd.warn{color:var(--warn)}
 .foot{font-size:.82rem;color:var(--muted);margin:8px 0 0}
-#log{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;font-size:.93rem;display:grid;gap:2px;align-content:start;grid-auto-rows:max-content}
-#log li{display:grid;grid-template-columns:5.2rem 2.6rem 1fr auto;gap:6px;align-items:baseline;padding:3px 8px 3px 6px;border-left:4px solid transparent;border-radius:6px}
-#log li.sep{display:block;color:var(--muted);font-size:.82rem;padding:8px 0 2px;border:0}
+.mlog{list-style:none;margin:0;padding:0;font-size:.93rem;display:grid;gap:2px;align-content:start;grid-auto-rows:max-content}
+#log{max-height:260px;overflow:auto}
+.mlog li{display:grid;grid-template-columns:5.2rem 2.6rem 1fr auto;gap:6px;align-items:baseline;padding:3px 8px 3px 6px;border-left:4px solid transparent;border-radius:6px}
+.mlog li.sep{display:block;color:var(--muted);font-size:.82rem;padding:8px 0 2px;border:0}
 /* your moves and the computer's apart: a checker in each side's colour, the computer's rows tinted red with a red edge */
-#log .who{display:flex;align-items:center;gap:6px;font-weight:700}
-#log li.me,#log li.bert{--chip-bg:#F4EFE4;--chip-line:#33444B}
-#log li.bert{--chip-bg:#A2263B;--chip-line:#5E1120;background:var(--bert-row);border-left-color:#A2263B}
-#log li.me .who::before,#log li.bert .who::before{content:"";width:11px;height:11px;border-radius:50%;flex:none;background:var(--chip-bg);border:1.5px solid var(--chip-line);align-self:center}
-#log li.bert .who{color:var(--bert-ink)}
-#log li.me{border-left-color:var(--line)}
+.mlog .who{display:flex;align-items:center;gap:6px;font-weight:700}
+.mlog li.me,.mlog li.bert{--chip-bg:#F4EFE4;--chip-line:#33444B}
+.mlog li.bert{--chip-bg:#A2263B;--chip-line:#5E1120;background:var(--bert-row);border-left-color:#A2263B}
+.mlog li.me .who::before,.mlog li.bert .who::before{content:"";width:11px;height:11px;border-radius:50%;flex:none;background:var(--chip-bg);border:1.5px solid var(--chip-line);align-self:center}
+.mlog li.bert .who{color:var(--bert-ink)}
+.mlog li.me{border-left-color:var(--line)}
 /* your rated moves can be clicked to look at that position again with the coach */
-#log li.review{cursor:pointer}
-#log li.review:hover{background:var(--surface-2)}
-#log li.review:focus-visible{outline:3px solid var(--focus);outline-offset:-1px}
-#log li.review.on{background:rgba(242,179,61,.22);border-left-color:#E9A23B}
-#log .dice{font-family:var(--font-display);font-variant-numeric:tabular-nums}
-#log .what{font-family:var(--font-display);font-variant-numeric:tabular-nums}
-#log .mk{font-family:var(--font-display);font-weight:700}
-#log .mk.bad{color:var(--bad)} #log .mk.warn{color:var(--warn)} #log .mk.good{color:var(--good)}
-#log .mk.best{color:var(--best);letter-spacing:-.32em;padding-right:.32em}
+.mlog li.review{cursor:pointer}
+.mlog li.review:hover{background:var(--surface-2)}
+.mlog li.review:focus-visible{outline:3px solid var(--focus);outline-offset:-1px}
+.mlog li.review.on{background:rgba(242,179,61,.22);border-left-color:#E9A23B}
+.mlog .dice{font-family:var(--font-display);font-variant-numeric:tabular-nums}
+.mlog .what{font-family:var(--font-display);font-variant-numeric:tabular-nums}
+.mlog .mk{font-family:var(--font-display);font-weight:700}
+.mlog .mk.bad{color:var(--bad)} .mlog .mk.warn{color:var(--warn)} .mlog .mk.good{color:var(--good)}
+.mlog .mk.best{color:var(--best);letter-spacing:-.32em;padding-right:.32em}
 @media (max-width:1000px){#log{max-height:none}}
 
 /* dialogs */
@@ -315,6 +316,27 @@ table.rank tr.you td{color:var(--bad)}
   .table{--dock-min:clamp(120px,24cqh,260px);--rail-h:54px}
   .layout{grid-template-columns:minmax(0,1fr)}
 }
+/* narrow screens and phone landscape: the coach's verdict on your last move and the latest moves, in the free space below the
+   status and buttons (renderGlance in ui.js shows only what fits). The status and buttons keep a fixed height so it doesn't jump. */
+.glance{flex:1 1 0;min-height:0;overflow:hidden;margin-top:10px}
+.glance[hidden],.controls[hidden] ~ .glance,.dock.reading .glance{display:none}
+.glCard{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.glCard section{padding:10px 14px}
+.glCard section[hidden]{display:none}
+.glVerdict + .glMoves{border-top:1px solid var(--line)}
+.glCard h2{font-family:var(--font-display);font-size:.95rem;margin:0 0 4px}
+.glHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.glHead h3{font-family:var(--font-display);font-size:1.1rem;margin:0}
+.glHead .linkbtn{flex:none;font-size:.92rem}
+.glVerdict p{margin:3px 0 0;font-size:.95rem;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.glVerdict p.wait{color:var(--muted);margin:0}
+.glVerdict.best h3{color:var(--best)} .glVerdict.good h3{color:var(--good)} .glVerdict.inaccuracy h3{color:var(--warn)} .glVerdict.blunder h3{color:var(--bad)}
+.glMoves .mlog li{padding-top:5px;padding-bottom:5px}
+@media (min-width:641px) and (max-width:1000px) and (min-height:521px){   /* tablets: the buttons stay beside the status */
+  .dock > .controls{min-height:52px;flex-wrap:nowrap;align-items:flex-start}
+  .dock > .controls .status{flex:1 1 0}
+  .dock > .controls .actions{flex:none}
+}
 /* a panel in the dock (practice) gets more room: the board shrinks while it is open */
 .table:has(.dock.reading){--dock-min:clamp(220px,40cqh,380px)}
 @media (max-width:1000px) and (orientation:portrait){.drawer{width:min(400px,88vw)}}
@@ -341,6 +363,7 @@ table.rank tr.you td{color:var(--bad)}
   .controls{flex-direction:column;align-items:stretch}
   .actions{justify-content:stretch}
   .actions .btn{flex:1}
+  .dock > .controls{min-height:106px;justify-content:flex-start}
   .dialog{padding:18px 16px 14px}
   .acts .btn{flex:1 1 auto}
 }
@@ -382,6 +405,15 @@ table.rank tr.you td{color:var(--bad)}
   .status{font-size:.88rem;line-height:1.35}
   .actions{justify-content:flex-start;gap:6px}
   .actions .btn{min-height:36px;padding:.25rem .8rem;flex:1 1 auto}
+  .dock > .controls{min-height:99px;justify-content:flex-start}
+  .glance{margin-top:8px}
+  .glCard section{padding:7px 10px}
+  .glHead h3{font-size:1rem}
+  .glHead .linkbtn,.glVerdict p{font-size:.86rem}
+  .glMoves h2{display:none}
+  .glMoves .mlog{font-size:.86rem}
+  .glMoves .mlog li{grid-template-columns:12px 2.1rem 1fr auto}
+  .glMoves .mlog .who{font-size:0;gap:0}
   .coach{grid-column:2;grid-row:2;overflow:auto;min-height:0;border-radius:12px}
   .coach section{padding:10px 12px}
   .coach h2{font-size:.98rem;margin-bottom:4px}

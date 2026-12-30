@@ -247,7 +247,8 @@ model, not the network's winning chances, so they didn't change.
   (its own roll and the reply); the coach always uses two (`cubeEval` in ui.js, started when the human's turn begins
   and when the computer doubles, so the answer is usually ready; it takes ~170 ms, up to ~320 ms).
 - Coach analysis: `analyzePlay` (2-ply ranking, 3-ply bearing off against contact), `rollDetail`/`rollStories`
-  (which opponent rolls punish the played move), `explainMove` (rule-based "general principles").
+  (which opponent rolls punish the played move), `explainMove` (rule-based "general principles"), `primeStory` (what the
+  move did to a prime).
 
 **Background worker** (`Calc`): Perfect's search and the coach analysis run in a Web Worker built from the
 engine script's text. If workers are blocked it falls back to the main thread. Always call heavy engine
@@ -318,6 +319,13 @@ Coach and ratings
   Expert: numbers only: the top 5 plays plus yours with W/G/BG/L G and equity, the shot counts, title
   "Blunder −0.471 (−3.5% MWC)"; cube mistakes as the match winning chances of no double / double-take / double-pass
   (or take / pass) with the take point.
+- Keeping a prime (since 30 December 2026; `primeStory` in engine.js, `primeText`/`primePlain`/`primeTerse`/`primeLine` in ui.js): when the
+  player had 4 or more points in a row holding a computer checker and broke them while the stronger play keeps them whole, moves them
+  forward in one piece or keeps more of them, the coach says so, with the rolls that get past the old wall after each play. It is the
+  main reason (`primeLeads`) unless the stronger play also hits or mostly avoids shots. If the player held on to the prime where giving
+  up part of it to hit or to close a home point is better, it says that. Nothing when the computer escapes more easily after the
+  stronger play, or when bearing off. Practice and the Mistakes tab have a kind for it, `keepprime` ("Breaking your prime"). Before,
+  it said the stronger play "builds" a prime that was already there.
 - Score-aware: no gammon advice when a gammon can't change the match result; no doubling when one game wins it.
 - Racing to save a gammon is coached like any other move. (Until 4 December 2026 it showed a grey "Hard to judge"
   instead of Inaccuracy or Blunder and skipped stats and practice; dropped once rollouts showed the engine is
@@ -408,6 +416,13 @@ Play and controls
 - Wide screens (over 1000 px): header, then board and dock on the left, coach column (coach, stats, moves) on the right.
 - Narrow screens (1000 px or less, phones and tablets in portrait): header with title and score, board, dock, and a
   "Coach & menu" button at the bottom; level, menu buttons and coach are in the drawer that swipes in from the right.
+- Verdict and moves below the board (since 30 December 2026; `#glance`, `renderGlance`/`setVerdict` in ui.js), wherever the coach is
+  in the drawer: the category of your last move with what you played and the stronger play ("Show stronger play" puts it on the board;
+  a cube verdict has "Read more", which opens the drawer), then this game's newest moves with their marks. Tapping one of your moves looks
+  back at it. Only whole rows that fit, and no moves when fewer than two fit, so small phones show just the verdict. The move you are
+  still making isn't listed. The status and buttons keep a fixed height above it, so it stays put when Undo and Hint appear. It gives
+  way to panels, previews and practice. The verdict is saved with the match (`verdict`); taking a move back clears it, so it doesn't
+  give the stronger play away.
 - Phone landscape: board at full height, slim rail (score, status, buttons, "Coach & menu"), everything else in the
   drawer. Full-screen button (F key on desktop); iPhone Safari doesn't support it.
 - No layout jumps: fixed space under the board for panels.
@@ -422,7 +437,8 @@ Play and controls
   of the computer's checkers, short timing): with the old network the coach scored 11.5 and 20.4 against gnubg 2-ply (seeds
   7 / 101), breaking the prime to stay safe where keeping it and leaving shots is right, and it rated gnubg's correct
   play a blunder in 13 of 39 disputed positions. The 80-unit network scored 5.3 and 3.1, the 160-unit one 2.5 and 1.5
-  (by rollouts: see the rollout table). The rule-based explanations still say nothing about keeping a prime.
+  (by rollouts: see the rollout table). The coach explains keeping a prime since 30 December 2026 (see Product decisions): of 69 sampled
+  mistakes where it names the prime as the main reason, gnubg 2-ply agrees in 65 that the coach's play is better, the others by at most 0.035.
 - Midgame checker play hardly improved with the 80-unit network, but did with the 160-unit one and more positions (Perfect
   2.4 / 1.0, Hard 2.8 / 3.5 on seeds 7 / 101). Labels from gnubg 3-ply or rollouts are the next thing to try.
 - Take decisions with contact were the weakest cube decisions (error rate 16-17 on seeds 101 and 202) because of the

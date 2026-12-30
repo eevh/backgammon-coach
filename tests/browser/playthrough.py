@@ -142,7 +142,9 @@ def run(name, opts, steps, level, seed):
                 if dbl.is_visible() and rng.random() < 0.1:
                     dbl.click()
                 elif page.is_visible('#bRoll'):
-                    page.click('#bRoll')
+                    try: page.click('#bRoll', timeout=3000)
+                    except Exception:   # a question (such as resigning a lost game) can open just before the click: answer it first
+                        if not page.evaluate(STATE)['open']: raise
                 else:
                     page.wait_for_timeout(30)
                 page.wait_for_timeout(40); continue
@@ -502,6 +504,134 @@ def explanation_levels_check():
             page.close()
         browser.close()
     print(f"{'PASS' if not errors else 'FAIL'}  desktop: explanations by level (Beginner plain, Intermediate stories, Advanced shots and top 3, Expert numbers), plays and cube")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+def prime_explanation_check():
+    """Breaking a 6-point prime (a computer checker right behind it gets out with 11 rolls instead of none): the coach gives the
+    prime as the reason, in the words of each level, in the dialog and in the coach panel, and files it under its own kind."""
+    errors = []
+    blunder = """() => { const B = window.__bg, S = B.S, E = B.E;
+        S.g.P = Int8Array.from([0,0,2,0,2,2,2,2,2,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,0,1,1,0,0,1,1,0,0,0,0,0,0,0,0,0,1,0,0,0]);
+        S.g.opening = null; S.g.dice = { side: 0, vals: [5, 1], used: [false, false] }; B.startHumanMove([5, 1]);
+        const c = S.ts.cands.find(c => E.fmtMove(c.steps) === '9/4 9/8');
+        S.g.P = Int8Array.from(c.pos); S.ts.played = c.steps.slice(); B.finishHumanMove(); }"""
+    want = {   # level: (in the dialog, in the coach panel, not in the dialog)
+        'easy': (['You had 6 points in a row', '11 of its 36 rolls', 'Tip: Points in a row'], 'You had 6 points in a row', ['prime', 'builds']),
+        'medium': (['Keep your prime: your 9- to 4-points', 'the stronger play keeps it whole', '11 of the computer’s 36 rolls'], 'Keep your prime', ['builds a', 'Your move breaks your']),
+        'hard': (['Prime 5 long, stronger play 6; escapes 11/36, stronger play 0/36'], 'Prime 5 long', ['Keep your prime']),
+        'perfect': (['Prime 5 vs 6, escapes 11/36 vs 0/36'], 'Prime 5 vs 6', ['Keep your prime']),
+    }
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for lvl, (has, panel, hasnt) in want.items():
+            page = browser.new_page(**VIEWPORTS['desktop'])
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            page.goto(PAGE)
+            page.evaluate("([l]) => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3, level: l, alerts: 'all' })); }", [lvl])
+            page.reload(); page.wait_for_timeout(300)
+            page.evaluate(blunder)
+            try: page.wait_for_selector('#boardModal .dialog', state='visible', timeout=15000)
+            except Exception: errors.append(f'{lvl}: no blunder dialog'); page.close(); continue
+            text = page.inner_text('#boardModal .dialog')
+            if SHOTS: page.screenshot(path=str(SHOTS / f'prime-{lvl}.png'))
+            for w in has:
+                if w not in text: errors.append(f'{lvl}: {w!r} missing: {text[:300]!r}')
+            for w in hasnt:
+                if w in text: errors.append(f'{lvl}: {w!r} should not be there')
+            coach = page.evaluate("document.querySelector('.coach').textContent")
+            if panel not in coach: errors.append(f'{lvl}: coach panel lacks {panel!r}')
+            tags = page.evaluate("window.__bg.PRget().items.map(i => i.tag)")
+            if tags not in ([], ['keepprime']) or (lvl == 'perfect' and not tags): errors.append(f'{lvl}: saved for practice as {tags}')
+            page.close()
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  desktop: breaking a prime is explained as such at every level, and saved for practice under its own kind")
+    for e in errors: print('      error:', e)
+    return not errors
+
+
+GLANCE = """() => { const vis = e => !!e && e.offsetParent !== null, r = e => e.getBoundingClientRect(), $ = id => document.getElementById(id);
+    const g = $('glance'), card = g.firstElementChild, rows = [...$('glLog').children].filter(vis);
+    return { on: vis(card), verdict: vis($('glVerdict')) ? $('glVerdict').innerText : '', rows: rows.map(l => l.innerText.replace(/\\s+/g, ' ')), top: Math.round(r(card).top),
+      cut: vis(card) && (r(card).bottom > r(g).bottom + 1 || r(card).bottom > r($('btnDrawer')).top || r(card).right > innerWidth || rows.some(l => r(l).bottom > r(card).bottom || l.scrollWidth > l.clientWidth + 1)) }; }"""
+
+
+def glance_check(name, opts):
+    """Phones and other narrow screens: below the board the coach's verdict on your last move (with the stronger play one tap away)
+    and the latest moves of this game, only whole rows and only as many as fit; on a small phone just the verdict. It stays put when
+    Undo and Hint appear, survives a reload and gives way to panels and practice. Not on wide screens, which have the coach column."""
+    errors = []
+    sizes = {'': opts} if name != 'phone-portrait' else {'': opts, 'small ': dict(opts, viewport={'width': 360, 'height': 640}), 'tiny ': dict(opts, viewport={'width': 320, 'height': 568}),
+                                                         'tablet ': dict(opts, viewport={'width': 768, 'height': 1024})}
+    turn = """([dice, pick]) => { const B = window.__bg, S = B.S, E = B.E, q = dice.map(d => (d - 0.5) / 6);
+        if (pick) { S.g.P = E.startPos(); S.g.opening = null; S.g.phase = 'preroll'; S.g.turn = 0; S.g.cube = 2; S.g.owner = 0; B.updateUI(); }   // your cube: the computer can't double
+        const real = crypto.getRandomValues.bind(crypto); crypto.getRandomValues = a => { if (!q.length) return real(a); a[0] = Math.floor(q.shift() * 4294967296); return a; };
+        document.getElementById('bRoll').click(); }"""
+    play = """worst => { const B = window.__bg, S = B.S, E = B.E, l = S.ts.cands, m = c => E.evalAfter(c.pos)[0];
+        const c = l.slice().sort((a, b) => worst ? m(a) - m(b) : m(b) - m(a))[0]; S.g.P = Int8Array.from(c.pos); S.ts.played = c.steps.slice(); B.finishHumanMove(); return E.fmtMove(c.steps); }"""
+    ready = "() => window.__bg.S.g.phase === 'preroll' && !window.__bg.S.busy"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for size, o in sizes.items():
+            err = lambda t: errors.append(f'{size}{t}')
+            page = browser.new_page(**o)
+            page.on('pageerror', lambda e: err(str(e)))
+            page.goto(PAGE)
+            page.evaluate("() => { localStorage.clear(); localStorage.setItem('bgcoach.intro', '1'); localStorage.setItem('bgcoach.settings', JSON.stringify({ speed: 'off', unlocked: 3, level: 'medium', alerts: 'off', autoDone: false })); }")
+            page.reload(); page.wait_for_timeout(300)
+            look = lambda: (page.wait_for_timeout(120), page.evaluate(GLANCE))[1]
+            if look()['on']: err('panel shown before any move')
+            page.evaluate(turn, [[3, 1], True])
+            page.wait_for_function("() => window.__bg.S.g.phase === 'move' && window.__bg.S.ts", timeout=10000)
+            moving = look()
+            um = page.evaluate(play, True)   # the worst way to play 3-1: a blunder
+            page.wait_for_function(ready, timeout=30000)
+            g = look()
+            if SHOTS: page.screenshot(path=str(SHOTS / f'glance-{name}-{size.strip() or "normal"}.png'))
+            if name == 'desktop':
+                if g['on'] or moving['on']: err('panel shown beside the coach column')
+                page.close(); continue
+            if size == 'tiny ' and not g['on']: page.close(); continue   # no room at all is fine there
+            if not g['verdict'].startswith('Blunder') or f'You played {um}' not in g['verdict'] or 'Stronger is' not in g['verdict']: err(f"verdict {g['verdict']!r}")
+            if g['cut']: err(f'does not fit: {g}')
+            want = {'': 2, 'small ': 0, 'tiny ': 0, 'tablet ': 2}[size]
+            if len(g['rows']) != want: err(f"{len(g['rows'])} moves shown, expected {want}: {g['rows']}")
+            if want and (um not in g['rows'][1] or '??' not in g['rows'][1]): err(f"your move and its mark missing: {g['rows']}")
+            # the stronger play on the board, and back
+            page.click('#glVerdict [data-gl=best]'); page.wait_for_timeout(150)
+            if not page.evaluate('!!window.__bg.S.preview'): err('Show stronger play showed nothing')
+            if look()['on']: err('panel still there while the stronger play is shown')
+            page.locator('#banner button.primary').click()
+            if not look()['on'] or not page.is_visible('#bRoll'): err('panel or Roll not back after the stronger play')
+            if want:   # tapping your move looks back at it
+                page.click('#glLog li.review')
+                try: page.wait_for_selector('#dock .dialog.review', state='visible', timeout=10000)
+                except Exception: err('tapping your move did not open the review')
+                if look()['on']: err('panel still there during the review')
+                page.keyboard.press('Escape')
+            page.reload(); page.wait_for_timeout(500)
+            if look()['verdict'] != g['verdict']: err(f"after a reload: {look()['verdict']!r}")
+            page.evaluate(turn, [[2, 1], False])
+            page.wait_for_function("() => window.__bg.S.noMove || !window.__bg.S.busy && ['move', 'preroll'].includes(window.__bg.S.g.phase)", timeout=30000)
+            mv = look()
+            if page.evaluate("window.__bg.S.g.phase === 'move' && !window.__bg.S.noMove"):   # or, rarely, held on the bar
+                if mv['top'] != g['top']: err(f"the panel moved from {g['top']} to {mv['top']} when Undo and Hint appeared")
+                if mv['cut']: err(f'does not fit during your move: {mv}')
+                if want and (um not in ' '.join(mv['rows']) or any(r.strip().endswith('2-1') for r in mv['rows'])): err(f"during your move: {mv['rows']}")
+                page.evaluate(play, False); page.wait_for_function(ready, timeout=30000)
+                b = look()
+                if not b['verdict'].startswith(('Best move', 'Good move', 'Inaccuracy', 'Blunder', 'The coach')) or b['verdict'] == g['verdict']: err(f"next verdict {b['verdict']!r}")
+                if b['cut']: err(f'does not fit after the second move: {b}')
+                if size == '' and name == 'phone-portrait' and len(b['rows']) < 4: err(f"only {len(b['rows'])} moves on a normal phone")
+            fits = page.evaluate(VISIBLE, MAIN)
+            if fits: err(f'layout: {fits}')
+            page.evaluate("document.getElementById('btnNew').click()"); page.wait_for_timeout(150)
+            page.locator('#cfOverlay button.primary').first.click(); page.wait_for_timeout(300)
+            if look()['on']: err('the old verdict is still there after New match')
+            page.close()
+        browser.close()
+    print(f"{'PASS' if not errors else 'FAIL'}  {name}: " + ('no verdict panel below the board beside the coach column' if name == 'desktop' else 'the verdict and the latest moves below the board, as many as fit'))
     for e in errors: print('      error:', e)
     return not errors
 
@@ -979,11 +1109,12 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     names = [a.only] if a.only else list(VIEWPORTS)
-    results = [combined_move_check(), resign_offer_check(), level_check(), level_change_check(), explanation_levels_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
+    results = [combined_move_check(), resign_offer_check(), level_check(), level_change_check(), explanation_levels_check(), prime_explanation_check()] + [progress_roundtrip(n, VIEWPORTS[n]) for n in names]
     results += [onboarding_check(n, VIEWPORTS[n]) for n in names]
     results += [no_move_check(n, VIEWPORTS[n]) for n in names]
     results += [double_button_check(n, VIEWPORTS[n]) for n in names]
     results += [review_check(n, VIEWPORTS[n]) for n in names]
+    results += [glance_check(n, VIEWPORTS[n]) for n in names]
     results += [closed_out_check(n, VIEWPORTS[n]) for n in names]
     results += [december_check(n, VIEWPORTS[n]) for n in names]
     if 'desktop' in names: results.append(level_offer_check())

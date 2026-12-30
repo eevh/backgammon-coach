@@ -67,6 +67,12 @@ build/backgammon.html. Each include marker is replaced by that file from src/; t
           <button class="btn primary" id="btnDone" hidden>Done</button>
         </div>
       </div>
+      <div class="glance" id="glance" hidden>
+        <div class="glCard">
+          <section class="glVerdict" id="glVerdict" aria-label="The coach on your last move"></section>
+          <section class="glMoves" id="glMoves"><h2>Moves</h2><ol class="mlog" id="glLog"></ol></section>
+        </div>
+      </div>
       </div>
       <button class="btn railBtn" id="btnDrawer" hidden aria-controls="drawer" aria-expanded="false">Coach &amp; menu<span class="cdot" id="cdot" hidden></span></button>
       </div>
@@ -95,7 +101,7 @@ build/backgammon.html. Each include marker is replaced by that file from src/; t
       </section>
       <section>
         <h2>Moves</h2>
-        <ol id="log"></ol>
+        <ol class="mlog" id="log"></ol>
       </section>
     </aside>
   </main>
